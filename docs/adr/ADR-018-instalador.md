@@ -1079,7 +1079,9 @@ equivalente (a guarda de reentrada do `Close`) foi removido do código, e o `if`
 O que faltava na F3: o ícone. O executável do Agent não tinha ícone nenhum (o Explorador, o Menu
 Iniciar e "Aplicativos" mostrariam o genérico), e o Setup saía com o do Inno. Feito assim:
 
-1. **O desenho é o da bandeja.** `cmd/gerarico` chama `tray.PixelsDoIcone` (o Pico estourado, tema
+1. **O desenho é o da bandeja.** (Nota de 30-dez-2026: o símbolo agora é a onda, e de 48 px para
+   cima o `cmd/gerarico` desenha o `docs/marca/onda/mark.svg`; o resto deste item é o que valia
+   na decisão.) `cmd/gerarico` chama `tray.PixelsDoIcone` (o Pico estourado, tema
    escuro, ativo) e o compõe sobre o **ladrilho preto arredondado** do `mark-small.svg` (`rx` 7 de 32,
    `#070A09`): o ícone da bandeja não tem fundo, porque fica sobre a barra de tarefas, mas o do
    executável aparece sobre fundo claro e escuro, e o arquivo SVG já é o símbolo com o ladrilho.

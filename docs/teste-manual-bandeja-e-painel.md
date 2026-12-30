@@ -128,10 +128,11 @@ saem trocados. `Ctrl+C` nessa janela fecha só a leitura, não o Agent.
 
 **Deve aparecer:**
 - nenhuma janela: nem a preta de console, nem uma do `whisper-server`;
-- depois de alguns segundos (o modelo carrega antes), o ícone na bandeja: o **Pico estourado** —
-  quatro colchetes de canto verdes e, no meio, uma barra que passa da moldura por cima e por
-  baixo. Sem quadrado de fundo: fica direto sobre a barra de tarefas, com a barra do meio clara
-  na barra de tarefas escura e preta na clara. Se não estiver à vista, está na setinha `^` ao
+- depois de alguns segundos (o modelo carrega antes), o ícone na bandeja: a **onda** —
+  quatro colchetes de canto verdes e, dentro deles, quatro barras de alturas diferentes (a
+  segunda a mais alta, a quarta a mais baixa), sem encostar na moldura. Sem quadrado de fundo:
+  fica direto sobre a barra de tarefas, com as barras claras na barra de tarefas escura e
+  pretas na clara. Se não estiver à vista, está na setinha `^` ao
   lado dos ícones;
 - com o mouse parado em cima dele, a dica **Aurora Whisper**;
 - no Gerenciador de Tarefas, exatamente um `aurora-whisper-agent.exe` e um `whisper-server.exe`;

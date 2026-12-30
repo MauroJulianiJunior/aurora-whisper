@@ -3,12 +3,16 @@ package tray
 import (
 	"errors"
 	"math"
+	"os"
+	"regexp"
+	"strconv"
 	"testing"
 )
 
 // tamanhosDoIcone são os que GetSystemMetrics(SM_CXSMICON) devolve: 100%,
-// 125%, 150% e 200% de escala, e 250% e 300% dos monitores mais densos.
-var tamanhosDoIcone = []int{16, 20, 24, 32, 40, 48}
+// 125%, 150% e 200% de escala, e 250% e 300% dos monitores mais densos; 28 e
+// 36 são escalas intermediárias (175% e 225%), que usam o cálculo geral.
+var tamanhosDoIcone = []int{16, 20, 24, 28, 32, 36, 40, 48}
 
 type variante struct {
 	tema    Tema
@@ -103,7 +107,7 @@ func TestPaleta_CoresDoDesignSystem(t *testing.T) {
 }
 
 // TestIcone_TamanhoEFundoTransparente: tam x tam pixels BGRA, sem o
-// quadrado de fundo do mark-small.svg — na bandeja, o ícone fica direto
+// quadrado de fundo do onda/mark-small.svg — na bandeja, o ícone fica direto
 // sobre a barra de tarefas.
 func TestIcone_TamanhoEFundoTransparente(t *testing.T) {
 	if PixelsDoIcone(0, TemaEscuro, false) != nil {
@@ -126,8 +130,7 @@ func TestIcone_TamanhoEFundoTransparente(t *testing.T) {
 
 // TestIcone_BordasRetasSemMeiaIntensidade: toda borda reta cai em pixel
 // inteiro. Meia-intensidade só é aceita onde o desenho é curvo: no canto
-// arredondado de cada colchete e, quando a barra do meio tem ponta
-// redonda, nas linhas dessa ponta.
+// arredondado de cada colchete. As quatro barras da onda têm ponta reta.
 //
 // Qualquer borda deslocada meio pixel — uma divisão que arredondou para o
 // lado errado, a barra sem a paridade de tam — acende uma coluna ou linha
@@ -145,9 +148,7 @@ func TestIcone_BordasRetasSemMeiaIntensidade(t *testing.T) {
 				y = tam - 1 - y
 			}
 			b, tp := int(g.borda), int(g.topo)
-			noCanto := x >= b && x < b+raio && y >= tp && y < tp+raio
-			naPonta := g.picoRedondo && y >= int(g.pontaPico) && y < int(g.pontaPico+g.larguraPico/2)
-			return noCanto || naPonta
+			return x >= b && x < b+raio && y >= tp && y < tp+raio
 		}
 		for _, v := range variantes {
 			ic := desenhar(tam, v)
@@ -164,12 +165,12 @@ func TestIcone_BordasRetasSemMeiaIntensidade(t *testing.T) {
 	}
 }
 
-// TestIcone_BarraInteiraNosTamanhosPequenos: em 16 e 20 px a barra tem
-// 2 px de largura, e a ponta redonda seriam os dois pixels da ponta a 79%
-// (π/4) — no PNG, a barra saía com as pontas cinza, como um defeito. Ali
-// ela termina reta, e todo pixel dela é inteiro.
-func TestIcone_BarraInteiraNosTamanhosPequenos(t *testing.T) {
-	for _, tam := range []int{16, 20} {
+// TestIcone_BarrasInteirasEmTodosOsTamanhos: as quatro barras da onda têm
+// ponta reta e borda em pixel inteiro em todo tamanho (a 16 px, uma ponta
+// redonda de 2 px seriam dois pixels a 79%, e o PNG saía com a ponta
+// cinza, como um defeito). Todo pixel da cor da barra é inteiro.
+func TestIcone_BarrasInteirasEmTodosOsTamanhos(t *testing.T) {
+	for _, tam := range tamanhosDoIcone {
 		for _, v := range variantes {
 			ic := desenhar(tam, v)
 			for y := 0; y < tam; y++ {
@@ -183,19 +184,24 @@ func TestIcone_BarraInteiraNosTamanhosPequenos(t *testing.T) {
 	}
 }
 
-// TestIcone_Simetrico: o Pico estourado é simétrico nos dois eixos, e o
-// desenho também — pixel a pixel, cor e alfa. É o que garante que os
-// testes abaixo, que olham um canto só, valem para os quatro.
+// TestIcone_Simetrico: o desenho é simétrico de cima para baixo, pixel a
+// pixel, cor e alfa, e os colchetes também de lado a lado. A onda não é
+// simétrica de lado a lado: as alturas das barras, na ordem da origem, são
+// média, a mais alta, alta e a mais baixa. É o que garante que os testes
+// abaixo, que olham um canto só, valem para os quatro.
 func TestIcone_Simetrico(t *testing.T) {
 	for _, tam := range tamanhosDoIcone {
 		for _, v := range variantes {
 			ic := desenhar(tam, v)
 			for y := 0; y < tam; y++ {
 				for x := 0; x < tam; x++ {
-					for _, e := range [][2]int{{tam - 1 - x, y}, {x, tam - 1 - y}} {
-						if ic.alfa(x, y) != ic.alfa(e[0], e[1]) || ic.cor(x, y) != ic.cor(e[0], e[1]) {
-							t.Fatalf("%d px %v: (%d, %d) difere do espelho (%d, %d)", tam, v, x, y, e[0], e[1])
-						}
+					if e := [2]int{x, tam - 1 - y}; ic.alfa(x, y) != ic.alfa(e[0], e[1]) || ic.cor(x, y) != ic.cor(e[0], e[1]) {
+						t.Fatalf("%d px %v: (%d, %d) difere do espelho (%d, %d)", tam, v, x, y, e[0], e[1])
+					}
+					e := [2]int{tam - 1 - x, y}
+					if (ic.eh(x, y, corDoColchete(v)) || ic.eh(e[0], e[1], corDoColchete(v))) &&
+						(ic.alfa(x, y) != ic.alfa(e[0], e[1]) || ic.cor(x, y) != ic.cor(e[0], e[1])) {
+						t.Fatalf("%d px %v: o colchete em (%d, %d) difere do espelho (%d, %d)", tam, v, x, y, e[0], e[1])
 					}
 				}
 			}
@@ -293,29 +299,142 @@ func alturaDaBarra(ic icone, barra cor) (y0, y1 int) {
 	return y0, y1
 }
 
-// TestIcone_PicoFuraAMoldura: ativo, a barra do meio passa da moldura por
-// cima e por baixo — é o "estourado" do nome. Pausado, nada fura: o sinal
-// de pausa fica dentro dela.
-func TestIcone_PicoFuraAMoldura(t *testing.T) {
+// TestIcone_OndaDentroDaMolduraSemEncostar: a onda cabe na moldura e nenhum
+// pixel dela encosta num colchete, nem na diagonal: entre as duas formas
+// sobra pelo menos 1 pixel vazio. O sinal de pausa, que ocupa o lugar das
+// barras, segue a mesma regra.
+func TestIcone_OndaDentroDaMolduraSemEncostar(t *testing.T) {
 	for _, tam := range tamanhosDoIcone {
 		for _, v := range variantes {
 			ic := desenhar(tam, v)
-			m := molduraDe(t, ic, corDoColchete(v))
-			y0, y1 := alturaDaBarra(ic, corDaBarra(v))
+			c, b := corDoColchete(v), corDaBarra(v)
+			m := molduraDe(t, ic, c)
+			y0, y1 := alturaDaBarra(ic, b)
 			if y1 < 0 {
 				t.Errorf("%d px %v: nenhum pixel na cor da barra", tam, v)
 				continue
 			}
-			if !v.pausado {
-				// No mark-small.svg, a barra passa 4/32 do lado da moldura:
-				// no mínimo 2 px já em 16 px.
-				if y0 > m.y0-2 || y1 < m.y1+2 {
-					t.Errorf("%d px %v: a barra vai da linha %d à %d e a moldura da %d à %d — o pico não fura a moldura", tam, v, y0, y1, m.y0, m.y1)
-				}
-				continue
+			if y0 <= m.y0 || y1 >= m.y1 {
+				t.Errorf("%d px %v: as barras vão da linha %d à %d e a moldura da %d à %d — a onda tem de ficar dentro", tam, v, y0, y1, m.y0, m.y1)
 			}
-			if y0 < m.y0 || y1 > m.y1 {
-				t.Errorf("%d px %v: pausado, a barra vai da linha %d à %d, fora da moldura (%d a %d)", tam, v, y0, y1, m.y0, m.y1)
+			for y := 0; y < tam; y++ {
+				for x := 0; x < tam; x++ {
+					if !ic.eh(x, y, b) {
+						continue
+					}
+					for dy := -1; dy <= 1; dy++ {
+						for dx := -1; dx <= 1; dx++ {
+							nx, ny := x+dx, y+dy
+							if nx >= 0 && ny >= 0 && nx < tam && ny < tam && ic.eh(nx, ny, c) {
+								t.Fatalf("%d px %v: a barra em (%d, %d) encosta no colchete em (%d, %d)", tam, v, x, y, nx, ny)
+							}
+						}
+					}
+				}
+			}
+		}
+	}
+}
+
+// trechosDaLinha devolve [início, fim) de cada trecho seguido de pixels
+// acesos (alfa > 0) na linha y.
+func trechosDaLinha(ic icone, y int) [][2]int {
+	var r [][2]int
+	ini := -1
+	for x := 0; x <= ic.tam; x++ {
+		aceso := x < ic.tam && ic.alfa(x, y) > 0
+		switch {
+		case aceso && ini < 0:
+			ini = x
+		case !aceso && ini >= 0:
+			r = append(r, [2]int{ini, x})
+			ini = -1
+		}
+	}
+	return r
+}
+
+// alturaDaColuna conta os pixels da coluna x que têm a cor c.
+func alturaDaColuna(ic icone, x int, c cor) int {
+	n := 0
+	for y := 0; y < ic.tam; y++ {
+		if ic.eh(x, y, c) {
+			n++
+		}
+	}
+	return n
+}
+
+// TestOnda_QuatroBarrasNaOrdemDaOrigem: a onda do onda/mark.svg tem quatro
+// barras de alturas média, a mais alta, alta e a mais baixa, todas centradas
+// na altura do ícone. Em todo tamanho a barra tem 2 px ou mais e entre duas
+// barras sobra 1 px ou mais; a onda é simétrica, e a ordem das alturas é a
+// da origem (2ª > 3ª > 1ª > 4ª).
+func TestOnda_QuatroBarrasNaOrdemDaOrigem(t *testing.T) {
+	for _, tam := range tamanhosDoIcone {
+		ic := desenhar(tam, variante{TemaEscuro, false})
+		tr := trechosDaLinha(ic, tam/2)
+		if len(tr) != 4 {
+			t.Errorf("%d px: %d barras na linha do meio, quer 4", tam, len(tr))
+			continue
+		}
+		var alt [4]int
+		for i, r := range tr {
+			if r[1]-r[0] < 2 {
+				t.Errorf("%d px: a barra %d tem %d px de largura, quer 2 ou mais", tam, i+1, r[1]-r[0])
+			}
+			if i > 0 && r[0]-tr[i-1][1] < 1 {
+				t.Errorf("%d px: as barras %d e %d encostam", tam, i, i+1)
+			}
+			alt[i] = alturaDaColuna(ic, r[0], esperadoOffWhite)
+			if alt[i]%2 != tam%2 {
+				t.Errorf("%d px: a barra %d tem %d px de altura: fora do centro do ícone", tam, i+1, alt[i])
+			}
+		}
+		if tr[0][0]+tr[3][1] != tam || tr[1][0]+tr[2][1] != tam {
+			t.Errorf("%d px: a onda não é simétrica: %v", tam, tr)
+		}
+		if !(alt[1] > alt[2] && alt[2] > alt[0] && alt[0] > alt[3]) {
+			t.Errorf("%d px: alturas %v, quer a 2ª maior, depois a 3ª, a 1ª e a 4ª", tam, alt)
+		}
+	}
+}
+
+// TestOnda_OSVGPequenoEAMesmaOnda: o onda/mark-small.svg (grade de 32) e a
+// bandeja desenham as mesmas quatro barras a 16 e a 32 px. A grade do SVG
+// tem os lados em unidades pares, e a 16 px cada unidade vale meio pixel.
+func TestOnda_OSVGPequenoEAMesmaOnda(t *testing.T) {
+	b, err := os.ReadFile("../../../docs/marca/onda/mark-small.svg")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// As barras são o último <path>: "M6 10V22M12 6V26..." com traço 4.
+	m := regexp.MustCompile(`<path d="((?:M[\d.]+ [\d.]+V[\d.]+){4})"[^>]*stroke="#F5F7F5" stroke-width="4"[^>]*stroke-linecap="butt"`).FindSubmatch(b)
+	if m == nil {
+		t.Fatal("não achei o caminho das quatro barras (traço 4, ponta reta, #F5F7F5) no mark-small.svg")
+	}
+	var barras [][3]float64 // x do centro, y de cima, y de baixo
+	for _, f := range regexp.MustCompile(`M([\d.]+) ([\d.]+)V([\d.]+)`).FindAllSubmatch(m[1], -1) {
+		var r [3]float64
+		for i := range r {
+			r[i], _ = strconv.ParseFloat(string(f[i+1]), 64)
+		}
+		barras = append(barras, r)
+	}
+	for _, tam := range []int{16, 32} {
+		k := float64(tam) / 32
+		ic := desenhar(tam, variante{TemaEscuro, false})
+		for y := 0; y < tam; y++ {
+			for x := 0; x < tam; x++ {
+				quer := false
+				for _, r := range barras {
+					if float64(x) >= (r[0]-2)*k && float64(x+1) <= (r[0]+2)*k && float64(y) >= r[1]*k && float64(y+1) <= r[2]*k {
+						quer = true
+					}
+				}
+				if quer != ic.eh(x, y, esperadoOffWhite) {
+					t.Fatalf("%d px: o pixel (%d, %d) é barra=%v na bandeja, e o SVG pequeno diz %v", tam, x, y, !quer, quer)
+				}
 			}
 		}
 	}
@@ -338,16 +457,16 @@ func barrasNoMeio(ic icone) int {
 
 // TestIcone_PausadoInconfundivelSemCor: pausado não pode depender só de
 // cor — quem não distingue verde de cinza, ou olha a barra de tarefas de
-// relance, precisa ver a diferença. A silhueta muda: ativo, uma barra
-// cruza o meio; pausado, duas (o sinal de pausa).
+// relance, precisa ver a diferença. A silhueta muda: ativo, as quatro
+// barras da onda cruzam o meio; pausado, duas (o sinal de pausa).
 func TestIcone_PausadoInconfundivelSemCor(t *testing.T) {
 	for _, tam := range tamanhosDoIcone {
 		for _, tema := range []Tema{TemaEscuro, TemaClaro} {
 			ativo := desenhar(tam, variante{tema, false})
 			pausado := desenhar(tam, variante{tema, true})
 
-			if n := barrasNoMeio(ativo); n != 1 {
-				t.Errorf("%d px tema %d: ativo com %d barras no meio, quer 1", tam, tema, n)
+			if n := barrasNoMeio(ativo); n != 4 {
+				t.Errorf("%d px tema %d: ativo com %d barras no meio, quer 4", tam, tema, n)
 			}
 			if n := barrasNoMeio(pausado); n != 2 {
 				t.Errorf("%d px tema %d: pausado com %d barras no meio, quer 2 — o sinal de pausa", tam, tema, n)
@@ -399,8 +518,8 @@ func contraste(a, b cor) float64 {
 	return (la + 0.05) / (lb + 0.05)
 }
 
-// TestIcone_ContrasteComABarraDeTarefas: a barra do ícone — a do meio, ou
-// as duas da pausa — é o que leva o estado, e ela precisa de 3:1 contra a
+// TestIcone_ContrasteComABarraDeTarefas: as barras do ícone — as quatro da
+// onda, ou as duas da pausa — é o que leva o estado, e ela precisa de 3:1 contra a
 // barra de tarefas (WCAG 2.2, 1.4.11, contraste de objeto gráfico), nas
 // duas cores de barra de tarefas. Mede a cor que foi DESENHADA, e não a
 // que a paleta diz.

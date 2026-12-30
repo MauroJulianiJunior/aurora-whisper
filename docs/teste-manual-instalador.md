@@ -81,7 +81,7 @@ não é defeito do instalador:
 | O que | Commit (assunto) | Onde este roteiro olha |
 |---|---|---|
 | o servidor de voz roda na pasta do programa e recebe o modelo pelo **nome** do arquivo | `feat(asr): o whisper-server roda na pasta do programa...` | I5: o `whisper-server.log` |
-| o ícone do programa e do Setup (o Pico estourado) | `feat(marca): gerador do icone do programa...` | I4: o ícone no Menu Iniciar |
+| o ícone do programa e do Setup (a onda) | `feat(marca): gerador do icone do programa...` | I4: o ícone no Menu Iniciar |
 | a pílula reafirma o topo ao ser mostrada | `fix(overlay): a pilula reafirma o topo ao ser mostrada...` | I6: a pílula sobre uma janela |
 
 Para ter os três, monte de novo (`powershell -File scripts\montar-instalador.ps1 -Versao 0.1.0-rc.2`,
@@ -168,7 +168,7 @@ e qual antivírus está ativo. O I1 pode depender disso.
 `AuroraWhisper-Setup-0.1.0-rc.1.exe`.
 
 **Deve aparecer:**
-- o arquivo do Setup, no Explorador, com o ícone do Pico estourado (só num Setup montado depois do
+- o arquivo do Setup, no Explorador, com o ícone da onda (só num Setup montado depois do
   commit do ícone; antes, é o do instalador padrão do Inno);
 - a tela azul **O Windows protegeu o computador** (ou "O Microsoft Defender SmartScreen impediu a
   inicialização de um aplicativo não reconhecido"). Clique em **Mais informações**: o nome do
@@ -246,9 +246,9 @@ qualquer arquivo de dados dentro da pasta do programa.
 Aplicativos instalados** e procure o Aurora Whisper. Na área de trabalho, procure um atalho.
 
 **Deve aparecer:**
-- no Menu Iniciar, **Aurora Whisper**, com o **ícone do Pico estourado**: um quadrado preto de
-  cantos arredondados, quatro colchetes verdes nos cantos e uma barra clara no meio, que passa da
-  moldura por cima e por baixo. Com um Setup anterior ao commit do ícone, o ícone é o genérico do
+- no Menu Iniciar, **Aurora Whisper**, com o **ícone da onda**: um quadrado preto de
+  cantos arredondados, quatro colchetes verdes nos cantos e, dentro deles, quatro barras claras
+  de alturas diferentes (a segunda a mais alta). Com um Setup anterior ao commit do ícone, o ícone é o genérico do
   Windows, e isso é o esperado;
 - em **Aplicativos instalados**, **Aurora Whisper 0.1.0-rc.1**, editor **Mauro Juliani Junior**, com
   o mesmo ícone;
@@ -314,7 +314,7 @@ página de código do Windows, e cada leitura só acha uma das duas.
 
 **Deve aparecer:**
 - **nenhuma janela preta** (nem a de console, nem uma do `whisper-server`), e o ícone na bandeja
-  (o Pico estourado; se não estiver à vista, está na setinha `^`);
+  (a onda; se não estiver à vista, está na setinha `^`);
 - um `aurora-whisper-agent.exe` e um `whisper-server.exe`;
 - no `agent.log`, `agent: rodando` com `versao=0.1.0-rc.1`; a hora dessa linha menos o `StartTime`
   do Agent é o tempo da subida;

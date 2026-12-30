@@ -65,8 +65,9 @@ primeira montagem do Setup os confere.
 
 ## Marcas
 
-- O símbolo "Pico estourado" (`docs/marca/pico-estourado/`) foi desenhado para este projeto e segue
-  a licença MIT do repositório.
+- O símbolo, a "onda" (`docs/marca/onda/`), e o de antes, o "Pico estourado"
+  (`docs/marca/pico-estourado/`, mantido como histórico), foram desenhados para este projeto e
+  seguem a licença MIT do repositório.
 - A ilustração da Aurora (`docs/marca/retrato/`, e a cópia do desenho embutida em
   `web/src/Aurora.tsx`) segue a licença MIT do repositório, como o símbolo. O autor a liberou em
   30-set-2026: ela deixou de ser de direitos reservados. Quem a copiar, modificar ou distribuir

@@ -6,26 +6,34 @@ import (
 	"github.com/MauroJulianiJunior/aurora-whisper/internal/agent/tray"
 )
 
-// O desenho do ícone do programa é o do ícone da bandeja: o Pico estourado
-// (docs/marca/pico-estourado/mark-small.svg), que tray.PixelsDoIcone já
-// desenha em Go, em qualquer tamanho, sem imagem de origem. Reaproveitar a
-// função, e não redesenhar, garante que o executável, o Setup e a bandeja
-// mostram o mesmo símbolo, e que mudar o desenho da bandeja muda o do arquivo
-// no próximo `go run ./cmd/gerarico` (um teste avisa se o arquivo ficou para trás).
+// O desenho do ícone do programa é a onda (docs/marca/onda/), em dois
+// desenhos, como manda docs/marca/README.md:
 //
-// A diferença é o ladrilho. O ícone da bandeja não tem fundo, porque fica sobre
-// a barra de tarefas e a variante escolhida contrasta com ela. O ícone do
-// executável aparece no Explorador, no Menu Iniciar e em "Aplicativos", sobre
-// fundo claro e escuro, então leva o ladrilho preto arredondado do
-// mark-small.svg (rect rx=7 de 32), com os colchetes verdes e a barra off-white
-// por cima, exatamente como o arquivo SVG.
+//   - até 32 px (16, 24 e 32 do .ico), o mark-small.svg: o que
+//     tray.PixelsDoIcone já desenha em Go, em qualquer tamanho, com toda borda
+//     reta em pixel inteiro. Reaproveitar a função, e não redesenhar, garante
+//     que a bandeja e o ícone mostram o mesmo símbolo;
+//   - de 48 px para cima (48, 64 e 256 do .ico, os PNGs do celular), o
+//     mark.svg, a origem: barras de ponta redonda e colchetes mais finos, que
+//     a esse tamanho já leem bem (ondagrande.go).
+//
+// Mudar o desenho da bandeja ou o ladrilho muda o arquivo no próximo
+// `go run ./cmd/gerarico` (um teste avisa se o arquivo ficou para trás).
+//
+// A diferença da bandeja é o ladrilho. O ícone da bandeja não tem fundo, porque
+// fica sobre a barra de tarefas e a variante escolhida contrasta com ela. O
+// ícone do executável aparece no Explorador, no Menu Iniciar e em "Aplicativos",
+// sobre fundo claro e escuro, então leva o ladrilho preto arredondado (rect
+// rx=7 de 32, rx=14 de 64), com os colchetes verdes e as barras off-white por
+// cima, exatamente como os arquivos SVG.
 
 // corDoLadrilho é o voidBlack do design system (#070A09), o preenchimento do
 // ladrilho do mark-small.svg. É o mesmo da barra do ícone da bandeja no tema
 // claro (tray, corPreto).
 var corDoLadrilho = [3]float64{0x07, 0x0A, 0x09} // R, G, B
 
-// raioDoLadrilho é o rx do mark-small.svg, em fração do lado: 7 de 32.
+// raioDoLadrilho é o rx do ladrilho, em fração do lado: 7 de 32 no
+// mark-small.svg e 14 de 64 no mark.svg.
 const raioDoLadrilho = 7.0 / 32.0
 
 // subamostras é o lado da grade de supersampling por pixel, como no desenho
@@ -33,10 +41,18 @@ const raioDoLadrilho = 7.0 / 32.0
 // arredondado ganha meia-intensidade.
 const subamostras = 8
 
+// ateOndaPequena é o maior lado que usa o mark-small.svg; acima dele vale o
+// mark.svg.
+const ateOndaPequena = 32
+
 // pixelsDoIcone devolve o ícone em tam x tam, BGRA com alfa direto (não
 // pré-multiplicado), o formato do .ico de 32 bits: o ladrilho preto
-// arredondado com o Pico estourado da bandeja (tema escuro, ativo) por cima.
+// arredondado com a onda por cima. Até 32 px é a onda da bandeja (tema escuro,
+// ativo); de 48 px para cima, a do mark.svg, que já traz o ladrilho.
 func pixelsDoIcone(tam int) []byte {
+	if tam > ateOndaPequena {
+		return pixelsDaOndaGrande(tam, true)
+	}
 	marca := tray.PixelsDoIcone(tam, tray.TemaEscuro, false)
 	lado := float64(tam)
 	raio := raioDoLadrilho * lado

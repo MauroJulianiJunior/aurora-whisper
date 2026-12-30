@@ -5,14 +5,12 @@ import (
 	"math"
 	"os"
 	"path/filepath"
-
-	"github.com/MauroJulianiJunior/aurora-whisper/internal/agent/tray"
 )
 
 // Os ícones do app instalável da nuvem (ADR-019, F5): os PNGs que o manifest
 // (web/pwa/manifest.webmanifest) aponta e que o build da nuvem copia para a
-// raiz do app. O desenho é o mesmo do executável, da aba e da bandeja (decisão
-// do Mauro, 05-out-2026): o ladrilho escuro com o Pico estourado.
+// raiz do app. O desenho é o mesmo do executável e da aba (decisão do Mauro,
+// 05-out-2026): o ladrilho escuro com a onda, a do mark.svg a esse tamanho.
 //
 //   - icone-192.png e icone-512.png ("any"): o pixelsDoIcone de sempre, o
 //     ladrilho arredondado com os cantos transparentes. É o que o Chrome do PC
@@ -48,10 +46,9 @@ func (i iconeDoApp) pixels() []byte {
 //
 // Por que 384: todo launcher preserva, no mínimo, o círculo de raio 40% do
 // ícone (a zona segura do maskable, 204,8 px em 512). O ponto do símbolo mais
-// longe do centro é o lado de fora do arco de um colchete, a uns 15,3/32 do
-// lado: 184 px em 384, dentro do círculo, com folga. E 384 = 12 × 32, então a
-// grade do desenho (que vem de um SVG de 32) cai em pixel inteiro, e as bordas
-// retas saem nítidas, como na bandeja.
+// longe do centro é o lado de fora do arco de um colchete, a uns 31/64 do
+// lado: 186 px em 384, dentro do círculo, com folga. E 384 = 6 × 64, então a
+// grade do mark.svg (de 64) cai em pixel inteiro.
 const ladoDaMarcaNoMaskable = 384
 
 // zonaSeguraDoMaskable é o raio da zona segura, em fração do lado (W3C,
@@ -59,11 +56,11 @@ const ladoDaMarcaNoMaskable = 384
 const zonaSeguraDoMaskable = 0.40
 
 // pixelsDoMaskable devolve o ícone maskable em tam x tam: o quadrado cheio, todo
-// opaco, da cor do ladrilho, com o Pico estourado da bandeja (tema escuro, ativo)
+// opaco, da cor do ladrilho, com a onda grande (a do mark.svg, sem ladrilho)
 // centrado por cima. Só existe em 512 px (o lado do símbolo é fixo).
 func pixelsDoMaskable(tam int) []byte {
 	lado := ladoDaMarcaNoMaskable
-	marca := tray.PixelsDoIcone(lado, tray.TemaEscuro, false)
+	marca := pixelsDaOndaGrande(lado, false)
 	desloc := (tam - lado) / 2
 	fundo := [3]float64{corDoLadrilho[2], corDoLadrilho[1], corDoLadrilho[0]} // B, G, R
 

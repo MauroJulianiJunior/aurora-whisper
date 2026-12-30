@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
+	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -28,7 +30,17 @@ var (
 	preto    = [4]byte{0x09, 0x0A, 0x07, 0xFF} // #070A09, voidBlack
 )
 
-func TestPixelsDoIcone_LadrilhoPretoComOPicoPorCima(t *testing.T) {
+// centrosDasBarras são os x do centro das quatro barras, em fração do lado,
+// no desenho que vale para o tamanho: o onda/mark-small.svg (grade de 32) até
+// 32 px, e o onda/mark.svg (grade de 64) de 48 px para cima.
+func centrosDasBarras(tam int) []float64 {
+	if tam <= 32 {
+		return []float64{6.0 / 32, 12.0 / 32, 20.0 / 32, 26.0 / 32}
+	}
+	return []float64{19.5 / 64, 28.0 / 64, 36.5 / 64, 45.0 / 64}
+}
+
+func TestPixelsDoIcone_LadrilhoPretoComAOndaPorCima(t *testing.T) {
 	for _, tam := range tamanhosDoIcone {
 		pix := pixelsDoIcone(tam)
 		if len(pix) != tam*tam*4 {
@@ -38,13 +50,19 @@ func TestPixelsDoIcone_LadrilhoPretoComOPicoPorCima(t *testing.T) {
 		if got := pixel(pix, tam, 0, 0); got[3] != 0 {
 			t.Errorf("%d px: o canto (0, 0) = %v, quero transparente: o ladrilho é arredondado", tam, got)
 		}
-		// A barra do meio, que fura a moldura: off-white, opaca.
-		if got := pixel(pix, tam, tam/2, tam/2); got != offWhite {
-			t.Errorf("%d px: o centro = %v, quero a barra off-white %v", tam, got, offWhite)
+		// As quatro barras da onda: off-white, opacas, na linha do meio.
+		for i, c := range centrosDasBarras(tam) {
+			x := int(c * float64(tam))
+			if got := pixel(pix, tam, x, tam/2); got != offWhite {
+				t.Errorf("%d px: o centro da barra %d, em (%d, %d), = %v, quero off-white %v", tam, i+1, x, tam/2, got, offWhite)
+			}
 		}
-		// Entre os braços dos colchetes, na borda do ladrilho: o preto do ladrilho.
-		if got := pixel(pix, tam, 1, tam/2); got != preto {
-			t.Errorf("%d px: (1, meio) = %v, quero o preto do ladrilho %v", tam, got, preto)
+		// Entre a segunda e a terceira barra, e na borda entre os colchetes:
+		// o preto do ladrilho. A onda não tem barra no meio.
+		for _, x := range []int{tam / 2, 1} {
+			if got := pixel(pix, tam, x, tam/2); got != preto {
+				t.Errorf("%d px: (%d, meio) = %v, quero o preto do ladrilho %v", tam, x, got, preto)
+			}
 		}
 		// Os colchetes são verdes.
 		verdes := 0
@@ -61,10 +79,13 @@ func TestPixelsDoIcone_LadrilhoPretoComOPicoPorCima(t *testing.T) {
 	}
 }
 
-// O desenho é o da bandeja, e não uma cópia: onde o desenho da bandeja é opaco, o
-// ícone do programa tem exatamente o mesmo pixel.
-func TestPixelsDoIcone_ReaproveitaODesenhoDaBandeja(t *testing.T) {
+// Até 32 px o desenho é o da bandeja, e não uma cópia: onde o desenho da bandeja
+// é opaco, o ícone do programa tem exatamente o mesmo pixel.
+func TestPixelsDoIcone_ReaproveitaODesenhoDaBandejaAte32(t *testing.T) {
 	for _, tam := range tamanhosDoIcone {
+		if tam > 32 {
+			continue
+		}
 		marca := tray.PixelsDoIcone(tam, tray.TemaEscuro, false)
 		pix := pixelsDoIcone(tam)
 		opacos := 0
@@ -79,6 +100,75 @@ func TestPixelsDoIcone_ReaproveitaODesenhoDaBandeja(t *testing.T) {
 		}
 		if opacos == 0 {
 			t.Errorf("%d px: o desenho da bandeja não tem nenhum pixel opaco", tam)
+		}
+	}
+}
+
+// De 48 px para cima o desenho é o do onda/mark.svg, a origem, e não o da
+// bandeja: as pontas das barras e dos colchetes são redondas, e as barras e os
+// colchetes ficam onde o arquivo diz. As medidas das barras são LIDAS do arquivo.
+func TestPixelsDoIcone_48PraCimaESaoOMarkSvg(t *testing.T) {
+	b, err := os.ReadFile("../../docs/marca/onda/mark.svg")
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := regexp.MustCompile(`<path d="((?:M[\d.]+ [\d.]+V[\d.]+){4})"[^>]*stroke="#F5F7F5" stroke-width="([\d.]+)"`).FindSubmatch(b)
+	if m == nil {
+		t.Fatal("não achei as quatro barras (#F5F7F5) no mark.svg")
+	}
+	raio, _ := strconv.ParseFloat(string(m[2]), 64)
+	raio /= 2
+	var barras [][3]float64
+	for _, f := range regexp.MustCompile(`M([\d.]+) ([\d.]+)V([\d.]+)`).FindAllSubmatch(m[1], -1) {
+		var r [3]float64
+		for i := range r {
+			r[i], _ = strconv.ParseFloat(string(f[i+1]), 64)
+		}
+		barras = append(barras, r)
+	}
+	if len(barras) != 4 {
+		t.Fatalf("%d barras no mark.svg, quero 4", len(barras))
+	}
+	for _, tam := range []int{48, 64, 192, 256, 512} {
+		pix := pixelsDoIcone(tam)
+		k := float64(tam) / 64
+		em := func(x, y float64) [4]byte { return pixel(pix, tam, int(x*k), int(y*k)) }
+		for i, r := range barras {
+			// O meio da barra é off-white; 1,5 unidade além da ponta, o ladrilho;
+			// a ponta é redonda: na quina do retângulo, o ladrilho.
+			if got := em(r[0], (r[1]+r[2])/2); got != offWhite {
+				t.Errorf("%d px: o meio da barra %d = %v, quero off-white", tam, i+1, got)
+			}
+			if got := em(r[0], r[1]-raio-1.5); got != preto {
+				t.Errorf("%d px: acima da barra %d = %v, quero o ladrilho", tam, i+1, got)
+			}
+			if got := em(r[0], r[2]+raio+1.5); got != preto {
+				t.Errorf("%d px: abaixo da barra %d = %v, quero o ladrilho", tam, i+1, got)
+			}
+			// (A 48 e 64 px um pixel é do tamanho do raio: a quina cai num
+			// pixel misturado, e só os tamanhos grandes a separam.)
+			if tam < 128 {
+				continue
+			}
+			if got := em(r[0]+raio*0.95, r[1]-raio*0.95); got != preto {
+				t.Errorf("%d px: a quina da ponta da barra %d = %v, quero o ladrilho: a ponta é redonda", tam, i+1, got)
+			}
+		}
+		// O braço vertical do colchete de cima à esquerda é verde, e o do
+		// canto de baixo à direita também.
+		if got := em(10, 17); got != verde {
+			t.Errorf("%d px: o colchete de cima à esquerda, em (10, 17) = %v, quero verde", tam, got)
+		}
+		if got := em(54, 47); got != verde {
+			t.Errorf("%d px: o colchete de baixo à direita, em (54, 47) = %v, quero verde", tam, got)
+		}
+		// Entre a segunda e a terceira barra, o ladrilho; e a borda do ladrilho
+		// tem canto transparente.
+		if got := em(32, 32); got != preto {
+			t.Errorf("%d px: (32, 32) = %v, quero o ladrilho", tam, got)
+		}
+		if got := pixel(pix, tam, 0, 0); got[3] != 0 {
+			t.Errorf("%d px: o canto (0, 0) = %v, quero transparente", tam, got)
 		}
 	}
 }

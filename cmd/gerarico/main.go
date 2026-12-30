@@ -1,8 +1,8 @@
 // Command gerarico gera o ícone do Aurora Whisper para o executável do Agent e
-// para o instalador, a partir do símbolo "Pico estourado" que a bandeja já
-// desenha em Go (internal/agent/tray, PixelsDoIcone; o desenho de referência é
-// docs/marca/pico-estourado/mark-small.svg), sem imagem de origem, sem cgo e
-// sem dependência nova.
+// para o instalador, a partir da onda (docs/marca/onda/): até 32 px, a que a
+// bandeja já desenha em Go (internal/agent/tray, PixelsDoIcone; o desenho de
+// referência é onda/mark-small.svg), e de 48 px para cima, a do onda/mark.svg
+// (ondagrande.go). Sem imagem de origem, sem cgo e sem dependência nova.
 //
 // Escreve estes arquivos, que ficam no repositório (são pequenos e o build não
 // depende de rodar este comando):
@@ -20,8 +20,8 @@
 //
 // # Como regenerar
 //
-// Da raiz do repositório, depois de mudar o desenho do ícone da bandeja ou o
-// ladrilho (desenho.go):
+// Da raiz do repositório, depois de mudar o desenho do ícone da bandeja, o da
+// onda grande (ondagrande.go) ou o ladrilho (desenho.go):
 //
 //	go run ./cmd/gerarico
 //

@@ -112,8 +112,9 @@ Compression=lzma2/max
 SolidCompression=yes
 WizardStyle=modern
 ShowLanguageDialog=no
-; O icone do Setup e do desinstalador: o Pico estourado, gerado a partir do desenho
-; da bandeja por "go run ./cmd/gerarico" (relativo a esta pasta). O do programa
+; O icone do Setup e do desinstalador: a onda, gerada a partir do desenho da
+; bandeja (ate 32 px) e do docs/marca/onda/mark.svg (de 48 px para cima) por
+; "go run ./cmd/gerarico" (relativo a esta pasta). O do programa
 ; ("Aplicativos", Menu Iniciar) e o do proprio executavel, que leva o mesmo
 ; simbolo como recurso (cmd/agent/icone_windows_amd64.syso).
 SetupIconFile=aurora-whisper.ico

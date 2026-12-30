@@ -336,7 +336,7 @@ critérios de aceitação estão em `docs/ai-spec/03-acceptance-criteria.md`.
 ## Licença
 
 Código aberto sob a licença **MIT** (`LICENSE`): use, modifique e distribua à vontade, mantendo o
-aviso de copyright. Isso inclui as marcas: o símbolo (`docs/marca/pico-estourado/`) e a ilustração
+aviso de copyright. Isso inclui as marcas: o símbolo (`docs/marca/onda/`) e a ilustração
 da Aurora (`docs/marca/retrato/`) seguem a MIT. Os componentes de terceiros e as licenças deles
 estão em `THIRD_PARTY_NOTICES.md`.
 

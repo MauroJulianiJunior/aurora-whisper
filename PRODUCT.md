@@ -132,8 +132,9 @@ Ainda não existe (não inventar na interface):
   com texto), Space Grotesk / Inter / IBM Plex Mono embutidas, colchetes de canto como assinatura.
   **Nunca** o logo nem o nome do autor, que não fazem parte do produto. Substitui o "azul como
   base" e o cinza do overlay aprovados antes.
-- Marcas (`docs/marca/`): o **Pico estourado** é o símbolo do sistema (bandeja, favicon,
-  cabeçalho); a **Aurora ilustrada** aparece dentro do painel.
+- Marcas (`docs/marca/`): a **onda** (`docs/marca/onda/`, quatro barras dentro dos colchetes) é o símbolo
+  do sistema (bandeja, ícone do programa, favicon, cabeçalho); o Pico estourado, o de antes, ficou
+  na pasta só como histórico; a **Aurora ilustrada** aparece dentro do painel.
 - A pílula de gravação ficou ~35% menor a pedido do mantenedor ("dá pra tirar uns 30 a 40% do
   tamanho").
 

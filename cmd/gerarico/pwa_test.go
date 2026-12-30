@@ -7,8 +7,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-
-	"github.com/MauroJulianiJunior/aurora-whisper/internal/agent/tray"
 )
 
 // Os ícones do app instalável (ADR-019, F5). Nenhum teste aqui escreve fora de
@@ -100,14 +98,14 @@ func TestMaskable_AMarcaCabeNaZonaSegura(t *testing.T) {
 	}
 }
 
-// O símbolo do maskable é o desenho da bandeja em 384 px, centrado: onde o
-// desenho é opaco, o pixel é exatamente o dele.
-func TestMaskable_ODesenhoDaBandejaEm384Centrado(t *testing.T) {
+// O símbolo do maskable é a onda grande (a do onda/mark.svg, sem ladrilho) em
+// 384 px, centrada: onde o desenho é opaco, o pixel é exatamente o dele.
+func TestMaskable_AOndaGrandeEm384Centrada(t *testing.T) {
 	const tam, lado = 512, 384
 	if ladoDaMarcaNoMaskable != lado {
 		t.Fatalf("o símbolo do maskable tem %d px, quero %d (a conta da zona segura é com ele)", ladoDaMarcaNoMaskable, lado)
 	}
-	marca := tray.PixelsDoIcone(lado, tray.TemaEscuro, false)
+	marca := pixelsDaOndaGrande(lado, false)
 	pix := pixelsDoMaskable(tam)
 	desloc := (tam - lado) / 2
 	opacos := 0
@@ -119,12 +117,12 @@ func TestMaskable_ODesenhoDaBandejaEm384Centrado(t *testing.T) {
 			}
 			opacos++
 			if got := pixel(pix, tam, x+desloc, y+desloc); !bytes.Equal(got[:], marca[j:j+4]) {
-				t.Fatalf("(%d, %d) = %v, quero o pixel da bandeja %v", x+desloc, y+desloc, got, marca[j:j+4])
+				t.Fatalf("(%d, %d) = %v, quero o pixel da onda grande %v", x+desloc, y+desloc, got, marca[j:j+4])
 			}
 		}
 	}
 	if opacos == 0 {
-		t.Fatal("o desenho da bandeja não tem pixel opaco")
+		t.Fatal("a onda grande não tem pixel opaco")
 	}
 	// Os colchetes (verdes) e a barra (off-white) aparecem no maskable.
 	verdes, brancos := 0, 0

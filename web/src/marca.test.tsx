@@ -6,9 +6,9 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import type { ReactElement } from 'react'
 import { afterEach, describe, expect, it } from 'vitest'
-import picoClaro from '../../docs/marca/pico-estourado/mark-light.svg?raw'
-import picoPequeno from '../../docs/marca/pico-estourado/mark-small.svg?raw'
-import picoEscuro from '../../docs/marca/pico-estourado/mark.svg?raw'
+import ondaClara from '../../docs/marca/onda/mark-light.svg?raw'
+import ondaPequena from '../../docs/marca/onda/mark-small.svg?raw'
+import ondaEscura from '../../docs/marca/onda/mark.svg?raw'
 import retratoClaro from '../../docs/marca/retrato/mark-light.svg?raw'
 import retratoEscuro from '../../docs/marca/retrato/mark.svg?raw'
 import favicon from '../public/favicon.svg?raw'
@@ -68,28 +68,32 @@ function desenho(svg: Element, tema: Tema = {}) {
 }
 
 describe('o desenho é o dos arquivos de docs/marca', () => {
-  it('favicon: o pico estourado pequeno, com o ladrilho preto', () => {
-    expect(arquivo(favicon).getAttribute('viewBox')).toBe(arquivo(picoPequeno).getAttribute('viewBox'))
-    expect(desenho(arquivo(favicon))).toEqual(desenho(arquivo(picoPequeno)))
+  it('favicon: a onda pequena, com o ladrilho preto', () => {
+    expect(arquivo(favicon).getAttribute('viewBox')).toBe(arquivo(ondaPequena).getAttribute('viewBox'))
+    expect(desenho(arquivo(favicon))).toEqual(desenho(arquivo(ondaPequena)))
   })
 
   // No escuro o ladrilho some no fundo, que é o mesmo preto; no claro ele
   // seria a coisa mais pesada do cabeçalho. Sem ele, as cores seguem as
   // variantes da própria marca.
-  it('cabeçalho: o pico estourado pequeno sem o ladrilho, nas cores de mark.svg (escuro) e mark-light.svg (claro)', () => {
+  it('cabeçalho: a onda pequena sem o ladrilho, nas cores de mark.svg (escuro) e mark-light.svg (claro)', () => {
     const marca = componente(<Marca />)
-    const [ladrilho, ...tracos] = desenho(arquivo(picoPequeno))
+    const [ladrilho, ...tracos] = desenho(arquivo(ondaPequena))
     expect(ladrilho).toMatchObject({ forma: 'rect', width: '32', height: '32', fill: temaEscuro.fundo })
-    expect(marca.getAttribute('viewBox')).toBe(arquivo(picoPequeno).getAttribute('viewBox'))
+    expect(marca.getAttribute('viewBox')).toBe(arquivo(ondaPequena).getAttribute('viewBox'))
     expect(desenho(marca, temaEscuro)).toEqual(tracos)
 
-    // A moldura é o primeiro traço do arquivo; a barra que fura, o último.
+    // A moldura é o primeiro traço do arquivo; as barras da onda, o último
+    // (o ladrilho de mark.svg não conta: é um rect, sem traço).
     for (const [tema, variante] of [
-      [temaEscuro, picoEscuro],
-      [temaClaro, picoClaro],
+      [temaEscuro, ondaEscura],
+      [temaClaro, ondaClara],
     ] as const) {
-      const cores = desenho(arquivo(variante)).map((f) => f.stroke)
-      expect(desenho(marca, tema).map((f) => f.stroke)).toEqual([cores[0], cores.at(-1)])
+      const cores = desenho(arquivo(variante))
+        .filter((f) => f.forma === 'path')
+        .map((f) => f.stroke)
+      expect(cores).toHaveLength(2)
+      expect(desenho(marca, tema).map((f) => f.stroke)).toEqual(cores)
     }
   })
 
@@ -135,7 +139,7 @@ describe('onde as marcas entram', () => {
     return srv
   }
 
-  it('cabeçalho: o pico estourado ao lado do nome', async () => {
+  it('cabeçalho: a onda ao lado do nome', async () => {
     montar()
     await screen.findByRole('button', { name: /Manda para o Thiago/ })
     const nome = document.querySelector('.nome')!

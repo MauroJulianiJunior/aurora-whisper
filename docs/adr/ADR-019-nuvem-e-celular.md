@@ -556,7 +556,7 @@ chega ao painel local.
 - **Manifest:** `name`, `short_name`, `id`, `start_url: "/"`, `scope: "/"`,
   `display: "standalone"`, `theme_color` e `background_color` `#070a09` (a paleta do painel,
   `web/src/index.css`), `lang: "pt-BR"`.
-- **Ícones**, gerados do símbolo (`docs/marca/pico-estourado`): 192 e 512 px; um 512 maskable, em
+- **Ícones**, gerados do símbolo (`docs/marca/pico-estourado`; desde 30-dez-2026, `docs/marca/onda`): 192 e 512 px; um 512 maskable, em
   entrada separada; e o de 180 px para o iPhone, depois. Os ícones são mostrados renderizados antes
   de concluir.
 - Manifest e ícones são públicos (o navegador os busca sem cookie). O `start_url` abre a tela Entrar
