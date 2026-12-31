@@ -845,6 +845,7 @@ func TestIss_TrazOsDadosDoPortatilComOSubcomandoDoAgent(t *testing.T) {
 		"SaidaTrazerTrouxe":    numero("saidaTrazerTrouxe"),
 		"SaidaTrazerRecusou":   numero("saidaTrazerRecusou"),
 		"SaidaTrazerPendencia": numero("saidaTrazerPendencia"),
+		"SaidaTrazerNaoCopiou": numero("saidaTrazerNaoCopiou"),
 	} {
 		if def[nome] != quer {
 			t.Errorf("#define %s é %q no .iss, e o Go diz %q", nome, def[nome], quer)
@@ -870,10 +871,16 @@ func TestIss_TrazOsDadosDoPortatilComOSubcomandoDoAgent(t *testing.T) {
 	for _, quer := range []string{
 		"Seus dados do Aurora Whisper antigo vieram junto: %1 ditados e %2 notas.",
 		"Não foi possível trazer os dados do Whisper antigo; nada foi apagado.",
+		"já tem ditados e notas próprios, e por isso não copiei nada por cima",
+		"Para terminar, rode o instalador mais uma vez.",
 	} {
 		if !strings.Contains(iss, quer) {
 			t.Errorf("o .iss não tem a mensagem %q", quer)
 		}
+	}
+	// Qualquer código que não seja 0, 10, 12 ou 13 (inclusive o pânico, 2) mostra a falha.
+	if !strings.Contains(iss, "else if Codigo <> 0 then") {
+		t.Error("o .iss não mostra a mensagem de falha para um código desconhecido")
 	}
 	// O Setup continua sem escrever no registro: quem reaponta o Run é o Agent.
 	if strings.Contains(iss, "RegWriteStringValue") {
@@ -920,7 +927,7 @@ func TestWorkflowE2E_SoLeEMontaOSetupComoOReleaseFaz(t *testing.T) {
 		}
 	}
 	// Os mesmos passos de montagem.
-	for _, quer := range []string{".\\scripts\\montar-instalador.ps1 -Versao $env:VERSAO -ExigirIscc", "go build -tags instaladore2e", "-Cenario A", "-Cenario B", "-Cenario C", "-Cenario D"} {
+	for _, quer := range []string{".\\scripts\\montar-instalador.ps1 -Versao $env:VERSAO -ExigirIscc", "go build -tags instaladore2e", "-Cenario A", "-Cenario B", "-Cenario C", "-Cenario D", "-Cenario E"} {
 		if !strings.Contains(e2e, quer) {
 			t.Errorf("o workflow e2e não tem %q", quer)
 		}

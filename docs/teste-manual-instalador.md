@@ -704,7 +704,7 @@ cópia).
 
 **Se não aparecer, anote:** a mensagem que veio (ou a falta dela), o código de saída no `Setup Log`
 (`Trazer os dados do portatil: codigo de saida N.`; 0 nada, 10 trouxe, 11 recusou, 12 trouxe com
-pendência) e as linhas `trazer:` do `agent.log`. Para limpar: apague `C:\Users\Public\Documents\bin-copia`.
+pendência, 13 achou e não copiou por a base instalada já ter uso próprio) e as linhas `trazer:` do `agent.log`. Para limpar: apague `C:\Users\Public\Documents\bin-copia`.
 
 ---
 

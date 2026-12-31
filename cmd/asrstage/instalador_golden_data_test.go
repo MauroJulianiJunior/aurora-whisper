@@ -259,7 +259,9 @@ Result := FmtMessage(CustomMessage('TrouxeOsDados'), [Ditados, Notas])
 else
 Result := FmtMessage(CustomMessage('TrouxeComPendencia'), [Ditados, Notas]);
 end
-else if Codigo = {#SaidaTrazerRecusou} then
+else if Codigo = {#SaidaTrazerNaoCopiou} then
+Result := CustomMessage('NaoCopiouOsDados')
+else if Codigo <> 0 then
 Result := CustomMessage('NaoTrouxeOsDados');
 DeleteFile(Arquivo);
 end;

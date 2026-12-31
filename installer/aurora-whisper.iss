@@ -86,6 +86,7 @@
 #define SaidaTrazerTrouxe 10
 #define SaidaTrazerRecusou 11
 #define SaidaTrazerPendencia 12
+#define SaidaTrazerNaoCopiou 13
 
 ; ---- O runtime do Visual C++ ------------------------------------------------
 ; A versao minima e a do linker (toolset) dos binarios do whisper.cpp que vao no
@@ -196,7 +197,8 @@ AbrirAgora=Abrir o Aurora Whisper agora
 AvisoVc=Visual C++: o Aurora Whisper precisa do "Microsoft Visual C++ Redistributable" (x64, versão 14.51 ou mais nova), e ele não foi encontrado (ou é mais antigo) nesta máquina. O instalador vai baixá-lo da Microsoft (aka.ms/vc14/vc_redist.x64.exe) e executá-lo. O Windows vai pedir permissão de administrador uma vez. É a única conexão de rede do instalador, e só acontece agora.
 VcFalhou=Não foi possível instalar o Visual C++ (sem rede, permissão negada ou o arquivo baixado não passou na conferência da assinatura da Microsoft).%n%nO Aurora Whisper vai ser instalado mesmo assim, mas só abre depois que o runtime estiver instalado. Instale o "Microsoft Visual C++ Redistributable x64" em https://aka.ms/vc14/vc_redist.x64.exe e abra o Aurora Whisper de novo.
 TrouxeOsDados=Seus dados do Aurora Whisper antigo vieram junto: %1 ditados e %2 notas.
-TrouxeComPendencia=Seus dados do Aurora Whisper antigo vieram junto: %1 ditados e %2 notas.%n%nSó a conexão com a nuvem ou o início com o Windows ainda não foi ajustado. Abra o Aurora Whisper e confira. Nada foi apagado.
+TrouxeComPendencia=Seus dados do Aurora Whisper antigo vieram junto: %1 ditados e %2 notas.%n%nSó a conexão com a nuvem ou o início com o Windows ainda não foi ajustado. Para terminar, rode o instalador mais uma vez. Nada foi apagado.
+NaoCopiouOsDados=Encontrei os dados do Whisper antigo, mas o Aurora Whisper instalado já tem ditados e notas próprios, e por isso não copiei nada por cima.%n%nNada foi apagado nem trocado.
 NaoTrouxeOsDados=Não foi possível trazer os dados do Whisper antigo; nada foi apagado.
 AgentNaoFechou=O Aurora Whisper está aberto e não fechou a tempo.%n%nFeche-o pelo ícone na bandeja do Windows (menu, Sair) e tente de novo.
 PerguntaFecharAgent=O Aurora Whisper está aberto. Para desinstalar, ele precisa ser fechado.%n%nFechar o Aurora Whisper agora e continuar?
@@ -413,7 +415,9 @@ begin
     else
       Result := FmtMessage(CustomMessage('TrouxeComPendencia'), [Ditados, Notas]);
   end
-  else if Codigo = {#SaidaTrazerRecusou} then
+  else if Codigo = {#SaidaTrazerNaoCopiou} then
+    Result := CustomMessage('NaoCopiouOsDados')
+  else if Codigo <> 0 then
     Result := CustomMessage('NaoTrouxeOsDados');
   DeleteFile(Arquivo);
 end;

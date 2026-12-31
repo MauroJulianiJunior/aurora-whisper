@@ -259,23 +259,28 @@ também no modo silencioso), roda `aurora-whisper-agent.exe --trazer-dados-do-po
 as pastas, **segura o mutex do Agent** enquanto trabalha (nenhum Agent abre no meio; se há um
 aberto, recusa sem mexer em nada, e o Setup já fechou os Agents em `PrepareToInstall`) e chama
 `trazer.Executar` (`internal/agent/trazer`). O Inno só chama e lê o código de saída: `0` nada a
-fazer (ou já feito), `10` trouxe, `11` recusou ou falhou (nada apagado), `12` trouxe, mas a nuvem ou
-o início com o Windows ficou por ajustar. O arquivo do resultado leva só as duas contagens.
+fazer (ou já feito), `10` trouxe, `11` recusou ou falhou (nada apagado), `12` trouxe, mas a nuvem, o
+início com o Windows ou o registro da cópia ficou por ajustar (rodar o Setup de novo termina), `13`
+achou o portátil e **não copiou** pela regra do sinal (b). Qualquer outro código (um pânico, `2`)
+mostra a mensagem de falha, que diz que nada foi apagado. O arquivo do resultado leva só as duas contagens.
 
 **Como acha o portátil. Só estes dois sinais valem:**
 
 - **(a) sinal forte:** o valor `HKCU\...\Run\AuroraWhisper` aponta para um executável **fora** da
   pasta instalada, e a pasta dele tem um `historico.db` (com o marcador `portatil` ou no modo
   legado, como a seção "Modo portátil" define).
-- **(b) recuperação:** não há (a), a base instalada está **sem uso** e existe
-  `C:\Desenvolvimento\aurora-whisper\bin\historico.db`, o caminho padrão do projeto, com ao menos
-  um ditado ou nota. "Sem uso" é **não ter nenhum ditado nem nota criado NESTE aparelho**:
-  ditado com `device_id` nulo e origem que não nasceu na nuvem (`web`, `android`: a mesma regra
-  `nasceuAquiSQL` do envio inicial), e nota sem `server_version` (a nuvem nunca a confirmou). O que
-  desceu de outro aparelho pelo sync **não conta** (em 31-dez-2026 o Agent instalado 0.1.4 foi
-  conectado à nuvem e já tinha ditados que desceram). Limite conhecido: a nota não tem coluna de
-  origem, então uma nota criada aqui que já subiu é indistinguível de uma que desceu; a base é vista
-  como "sem uso" e a troca segue protegida pela cópia com data.
+- **(b) recuperação:** não há (a) e existe `C:\Desenvolvimento\aurora-whisper\bin\historico.db`, o
+  caminho padrão do projeto, com ao menos um ditado ou nota. Conta-se, nos dois bancos, os **itens
+  próprios**: ditados e notas criados NESTE aparelho (ditado com `device_id` nulo e origem que não
+  nasceu na nuvem, `web` ou `android`, a mesma regra `nasceuAquiSQL` do envio inicial; nota sem
+  `server_version`, que a nuvem nunca confirmou). O que desceu de outro aparelho pelo sync **não
+  conta** (em 31-dez-2026 o Agent instalado 0.1.4 foi conectado à nuvem e já tinha ditados que
+  desceram). A cópia acontece quando **a base instalada tem no máximo 20 itens próprios e o `bin\`
+  padrão tem MAIS que ela** (sem nenhum, basta o `bin\` ter algo). O caso protegido é o de quem
+  desenvolve: o instalado com muito uso real e um `bin\` de teste não é tocado. Quando acha o
+  portátil e a regra manda não copiar, devolve o código 13, e o Setup diz isso (nada foi tocado).
+  Limite conhecido: a nota não tem coluna de origem, então uma nota criada aqui que já subiu é
+  indistinguível de uma que desceu; a troca segue protegida pela cópia com data.
 
 Sem nenhum dos dois, não faz nada e sai com sucesso. Um portátil sem nenhum ditado nem nota também
 não é trazido (não há o que trazer, e trocar a base por uma vazia só confundiria).
@@ -297,8 +302,11 @@ gravação.
    **renomeado**, antes da troca: `historico.db.antes-da-copia-AAAAMMDD-HHMMSS.db` (e o `-journal`,
    `-wal` e `-shm` que houver, que um journal esquecido desfaria sobre o banco novo),
    `dicionario.json.antes-da-copia-AAAAMMDD-HHMMSS.json` e
-   `notas-imagens.antes-da-copia-AAAAMMDD-HHMMSS`. Depois, o novo entra por `rename`. Se um rename
-   falha, os anteriores são desfeitos. O Agent nunca apaga essas cópias sozinho (o botão "Apagar as
+   `notas-imagens.antes-da-copia-AAAAMMDD-HHMMSS`. Depois, o novo entra por `rename`. Cada rename tenta de
+   novo por até uns 5 s quando o Windows devolve acesso negado ou violação de compartilhamento
+   (antivírus), como o robustio do Go. Se um rename falha, os anteriores são desfeitos, e um desfazer
+   que falha vai para o log (sem caminho). Uma pasta `.trazer-*` deixada por uma queda é limpa no
+   começo da rodada seguinte. O Agent nunca apaga essas cópias sozinho (o botão "Apagar as
    cópias" só conhece as três marcas antigas); quem decide é a pessoa.
 3. **Idempotente.** Grava `portatil-trazido.json` na pasta de dados: o sinal, o nome da pasta de
    origem (sem caminho), a hora, o SHA-256 do banco copiado, as contagens e o estado da nuvem e do
@@ -308,7 +316,10 @@ gravação.
    volta**, e só então apaga o portátil (se a conferência falha, o `nuvem` anterior volta e o
    portátil fica). O banco trazido é o dono daquele aparelho na nuvem, e dois Agents com o mesmo
    token e filas diferentes são o caso proibido da ADR-019 (D7). Um `nuvem` que já existia (o
-   instalado conectado de novo) é substituído, e o log diz isso sem mostrar o token. Sem
+   instalado conectado de novo) é substituído, e o log diz isso sem mostrar o token. Se gravar o
+   token falha, nada é regravado (o `nuvem` antigo não casa com o banco trazido): o `nuvem-portatil`
+   fica onde está e o passo fica pendente. Se só o registro da cópia não grava depois da troca, a
+   rodada segue com o token e o Run e termina com o código 12, e não com falha. Sem
    `nuvem-portatil`, o `nuvem` não é tocado. As chaves do Polish (`AuroraWhisper/<provedor>`) são as
    mesmas nos dois modos e não são tocadas.
 5. **Início com o Windows.** Só no sinal (a): o valor Run, se apontava para o portátil, passa a
