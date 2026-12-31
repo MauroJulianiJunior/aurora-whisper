@@ -16,8 +16,11 @@
        copiar outra vez, nada sobrescrito, o token e o Run nao sao tocados.
     C  sem portatil e com a base instalada em uso: o Setup instala normal e nao
        mexe em nada.
-    D  o sinal (b): sem Run, a base instalada sem uso e o bin\ padrao do projeto
-       (C:\Desenvolvimento\aurora-whisper\bin).
+    D  o sinal (b): o Run NAO aponta para o bin\; o bin\ padrao do projeto
+       (C:\Desenvolvimento\aurora-whisper\bin) tem mais itens proprios que a base
+       instalada, que tem 2 ditados proprios alem dos que vieram da nuvem. Copia.
+    E  o instalado com muito uso proprio (25 ditados) e o bin\ padrao de teste
+       (6 itens): NAO copia, nao toca em nada, e o Setup registra o codigo 13.
 
   So mexe em: pastas dentro de RUNNER_TEMP, a pasta de dados e a do programa do
   proprio Aurora Whisper no perfil do runner, o valor Run\AuroraWhisper e as
@@ -25,7 +28,7 @@
   Agent e aberto: o Setup so roda o subcomando de trazer os dados.
 #>
 param(
-    [Parameter(Mandatory = $true)] [ValidateSet('A', 'B', 'C', 'D')] [string]$Cenario,
+    [Parameter(Mandatory = $true)] [ValidateSet('A', 'B', 'C', 'D', 'E')] [string]$Cenario,
     [Parameter(Mandatory = $true)] [string]$Setup,
     [Parameter(Mandatory = $true)] [string]$Ajudante
 )
@@ -48,8 +51,8 @@ $script:Falhas = @()
 function Conferir([bool]$Condicao, [string]$Mensagem) {
     if ($Condicao) { Write-Host ('  ok   ' + $Mensagem) } else { Write-Host ('  FALHA ' + $Mensagem); $script:Falhas += $Mensagem }
 }
-function Ajudar([string]$Sub, [string]$Arg) {
-    $saida = & $Ajudante $Sub $Arg
+function Ajudar([string]$Sub, [string]$Arg, [string]$Extra = '') {
+    if ($Extra -ne '') { $saida = & $Ajudante $Sub $Arg $Extra } else { $saida = & $Ajudante $Sub $Arg }
     return [pscustomobject]@{ Codigo = $LASTEXITCODE; Saida = ($saida -join "`n") }
 }
 function Cofre([string]$Sub, [string]$Alvo, [string]$Token) {
@@ -214,16 +217,48 @@ switch ($Cenario) {
         Conferir ((Cofre 'cofre-ausente' 'nuvem-portatil' '') -eq 0) 'nao surgiu token de portatil'
     }
     'D' {
-        Write-Host '== Cenario D: o sinal (b), o bin\ padrao do projeto =='
+        Write-Host '== Cenario D: o sinal (b), o bin\ padrao do projeto, e a base instalada com 2 ditados proprios =='
         Limpar
         [void](Ajudar 'semear-portatil' $PadraoDoProjeto)
         [void](Ajudar 'semear-instalado' $Dados)
+        [void](Ajudar 'proprios' $Dados '2')
+        # O Run existe, mas aponta para o PROPRIO instalado: nao e o sinal (a).
+        GravarRun ('"' + $ExeInstalado + '"')
         $Bin = $PadraoDoProjeto
         $hashBin = (Ajudar 'hash-arvore' $Bin).Saida
+        $hashBancoAntigo = Hash (Join-Path $Dados 'historico.db')
         $logDoSetup = RodarOSetup 'D'
         ConferirOsDadosDoPortatil $logDoSetup 'padrao'
-        Conferir ($null -eq (Run)) 'sem Run antes, sem Run depois'
+        $bk = BackupsDe 'historico.db.antes-da-copia-*.db'
+        Conferir (($bk.Count -eq 1) -and ((Hash $bk[0].FullName) -eq $hashBancoAntigo)) 'a base instalada (com os 2 ditados proprios) ficou guardada, identica'
+        if ($bk.Count -eq 1) {
+            Conferir ((Ajudar 'contar' $bk[0].FullName).Saida -eq 'ditados=5 notas=1 imagens=0 marca=instalada-vazia preferencia=PREF-DO-INSTALADO integridade=ok') 'a copia guardada tem os 3 da nuvem e os 2 proprios'
+        }
+        Conferir ((Run) -eq ('"' + $ExeInstalado + '"')) 'o Run continua apontando para o instalado'
         Conferir (((Ajudar 'hash-arvore' $Bin).Saida) -eq $hashBin) 'o bin\ padrao ficou identico'
+        Remove-Item -LiteralPath 'C:\Desenvolvimento\aurora-whisper' -Recurse -Force -ErrorAction SilentlyContinue
+    }
+    'E' {
+        Write-Host '== Cenario E: o instalado com muito uso proprio NAO e copiado =='
+        Limpar
+        [void](Ajudar 'semear-portatil' $PadraoDoProjeto)
+        [void](Ajudar 'semear-instalado' $Dados)
+        [void](Ajudar 'proprios' $Dados '25')
+        GravarRun ('"' + $ExeInstalado + '"')
+        [void](Cofre 'cofre-gravar' 'nuvem' $TokenInstalado)
+        $antes = [ordered]@{ banco = Hash (Join-Path $Dados 'historico.db'); dic = Hash (Join-Path $Dados 'dicionario.json')
+            imagens = (Ajudar 'hash-arvore' (Join-Path $Dados 'notas-imagens')).Saida; run = Run }
+        $hashBin = (Ajudar 'hash-arvore' $PadraoDoProjeto).Saida
+        $logDoSetup = RodarOSetup 'E'
+        Conferir ($logDoSetup -match 'codigo de saida 13\.') 'o Setup registrou o codigo de saida 13 (achou e nao copiou)'
+        Conferir ($antes.banco -eq (Hash (Join-Path $Dados 'historico.db'))) 'o banco instalado nao foi tocado'
+        Conferir ($antes.dic -eq (Hash (Join-Path $Dados 'dicionario.json'))) 'o dicionario nao foi tocado'
+        Conferir ($antes.imagens -eq (Ajudar 'hash-arvore' (Join-Path $Dados 'notas-imagens')).Saida) 'as imagens nao foram tocadas'
+        Conferir (-not (Test-Path -LiteralPath (Join-Path $Dados 'portatil-trazido.json'))) 'nao ha registro de copia'
+        Conferir (@(Get-ChildItem -LiteralPath $Dados -Force | Where-Object { $_.Name -like '*antes-da-copia*' -or $_.Name -like '.trazer-*' }).Count -eq 0) 'nao ha copia com data nem pasta de preparo'
+        Conferir ((Run) -eq $antes.run) 'o Run nao mudou'
+        Conferir ((Cofre 'cofre-conferir' 'nuvem' $TokenInstalado) -eq 0) 'o token instalado nao mudou'
+        Conferir (((Ajudar 'hash-arvore' $PadraoDoProjeto).Saida) -eq $hashBin) 'o bin\ padrao ficou identico'
         Remove-Item -LiteralPath 'C:\Desenvolvimento\aurora-whisper' -Recurse -Force -ErrorAction SilentlyContinue
     }
 }

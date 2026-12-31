@@ -15,6 +15,7 @@
 //	semear-portatil <pasta>              um bin\ falso: marcador, banco, dicionário, imagem, exe
 //	semear-instalado <pasta>             a base "vazia" da 0.1.4, com ditados e uma nota que vieram de outro aparelho
 //	acrescentar <pasta>                  um ditado novo, deste PC, no banco da pasta
+//	proprios <pasta> <n>                 n ditados PRÓPRIOS (deste PC) no banco da pasta
 //	contar <banco>                       as contagens, a marca, a preferência e a integridade
 //	hash-arvore <pasta>                  o hash do conteúdo e dos nomes de tudo na pasta
 //	cofre-gravar <alvo>                  grava o token de $E2E_TOKEN no alvo (ex.: nuvem-portatil)
@@ -33,6 +34,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/MauroJulianiJunior/aurora-whisper/internal/agent/chaves"
@@ -46,13 +48,17 @@ func main() {
 		fmt.Fprintln(os.Stderr, "uso: instaladore2e <subcomando> <argumento>")
 		os.Exit(2)
 	}
-	if err := rodar(os.Args[1], os.Args[2]); err != nil {
+	extra := ""
+	if len(os.Args) > 3 {
+		extra = os.Args[3]
+	}
+	if err := rodar(os.Args[1], os.Args[2], extra); err != nil {
 		fmt.Fprintln(os.Stderr, "erro:", err)
 		os.Exit(1)
 	}
 }
 
-func rodar(cmd, arg string) error {
+func rodar(cmd, arg, extra string) error {
 	ctx := context.Background()
 	switch cmd {
 	case "semear-portatil":
@@ -63,6 +69,16 @@ func rodar(cmd, arg string) error {
 		return semente.Acrescentar(ctx, semente.Caminho(arg), semente.Banco{
 			Ditados: []semente.Ditado{{ID: "ditado-novo-do-instalado", Texto: "ditado feito depois da copia"}},
 		})
+	case "proprios":
+		n, err := strconv.Atoi(extra)
+		if err != nil || n < 1 {
+			return errors.New("proprios <pasta> <n>: n precisa ser um número maior que zero")
+		}
+		var b semente.Banco
+		for i := 0; i < n; i++ {
+			b.Ditados = append(b.Ditados, semente.Ditado{ID: fmt.Sprintf("proprio-%03d", i), Texto: "ditado proprio do instalado"})
+		}
+		return semente.Acrescentar(ctx, semente.Caminho(arg), b)
 	case "contar":
 		c, err := semente.Ler(ctx, arg)
 		if err != nil {

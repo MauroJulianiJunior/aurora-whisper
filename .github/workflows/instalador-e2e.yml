@@ -3,13 +3,15 @@ name: Instalador E2E (Windows)
 # Prova no Windows do CI que o Setup traz os dados do Agent portátil (ADR-018,
 # decisão 11, mudada pelo Mauro em 31-dez-2026): monta o Setup do mesmo jeito que
 # o release.yml (os mesmos passos, até o scripts/montar-instalador.ps1) e o roda de
-# verdade, em modo silencioso, contra pastas e credenciais de TESTE. Quatro
+# verdade, em modo silencioso, contra pastas e credenciais de TESTE. Cinco
 # cenários, em ordem, no mesmo runner (scripts/e2e-instalador.ps1):
 #   A  portátil (Run) + base instalada vazia: traz tudo, guarda o que havia, move
 #      o token, reaponta o Run, deixa o bin\ idêntico;
 #   B  rodar o Setup de novo: nada é copiado outra vez nem sobrescrito;
 #   C  sem portátil: o Setup instala normal e não mexe em nada;
-#   D  o sinal (b): o bin\ padrão do projeto e a base instalada sem uso.
+#   D  o sinal (b): o bin\ padrão do projeto tem mais itens próprios que a base
+#      instalada (2 ditados próprios): copia;
+#   E  o instalado com muito uso próprio: não copia, e o Setup registra o código 13.
 #
 # Este workflow NUNCA cria release e NUNCA escreve no repositório (só lê). O
 # ajudante que semeia e lê os bancos (cmd/instaladore2e) só existe com a build
@@ -159,9 +161,13 @@ jobs:
         shell: powershell
         run: .\scripts\e2e-instalador.ps1 -Cenario C -Setup "$PWD\dist\AuroraWhisper-Setup-$env:VERSAO.exe" -Ajudante "$env:RUNNER_TEMP\e2e\instaladore2e.exe"
 
-      - name: Cenário D - o sinal (b), o bin padrão do projeto
+      - name: Cenário D - o sinal (b), o bin padrão do projeto, e o instalado com 2 ditados próprios
         shell: powershell
         run: .\scripts\e2e-instalador.ps1 -Cenario D -Setup "$PWD\dist\AuroraWhisper-Setup-$env:VERSAO.exe" -Ajudante "$env:RUNNER_TEMP\e2e\instaladore2e.exe"
+
+      - name: Cenário E - o instalado com muito uso próprio não é copiado
+        shell: powershell
+        run: .\scripts\e2e-instalador.ps1 -Cenario E -Setup "$PWD\dist\AuroraWhisper-Setup-$env:VERSAO.exe" -Ajudante "$env:RUNNER_TEMP\e2e\instaladore2e.exe"
 
       - name: Limpar as credenciais e as chaves de teste
         if: always()
