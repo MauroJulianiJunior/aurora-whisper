@@ -4,9 +4,11 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io/fs"
 	"log/slog"
 	"os"
@@ -829,3 +831,113 @@ func TestHistoricoLateralDoDestinoVaiJuntoComOBanco(t *testing.T) {
 		t.Error("o -journal foi apagado em vez de guardado")
 	}
 }
+
+// deixarJournalQuente deixa o banco como o Agent o deixaria se morresse no meio
+// de uma gravação grande: o arquivo já com páginas da transação que não terminou
+// e o -journal QUENTE ao lado, com o que desfaz essas páginas.
+func deixarJournalQuente(t *testing.T, banco string) {
+	t.Helper()
+	ctx := context.Background()
+	db, err := sql.Open("sqlite", banco)
+	if err != nil {
+		t.Fatal(err)
+	}
+	db.SetMaxOpenConns(1)
+	conn, err := db.Conn(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Um cache mínimo força o SQLite a gravar no arquivo antes do commit.
+	if _, err := conn.ExecContext(ctx, `PRAGMA cache_size = 1`); err != nil {
+		t.Fatal(err)
+	}
+	tx, err := conn.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Primeiro muda páginas que JÁ existem (a marca e os ditados que havia);
+	// depois grava o bastante para o cache mínimo as despejar no arquivo.
+	if _, err := tx.ExecContext(ctx, `UPDATE instalacao SET valor = 'no-meio' WHERE nome = 'semente'`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM local_transcriptions`); err != nil {
+		t.Fatal(err)
+	}
+	grande := strings.Repeat("x", 3000)
+	for i := 0; i < 200; i++ {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO local_transcriptions
+			(id, user_id, source_platform, raw_text, final_text, mode, asr_provider, status, created_at, updated_at)
+			VALUES (?, 'u1', 'windows', ?, ?, 'normal', 'local', 'inserted', '2026-12-30T10:00:00Z', '2026-12-30T10:00:00Z')`,
+			fmt.Sprintf("meio-%d", i), grande, grande); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// O retrato no meio da transação: é o que fica no disco quando o processo morre.
+	arquivo, err := os.ReadFile(banco)
+	if err != nil {
+		t.Fatal(err)
+	}
+	journal, err := os.ReadFile(banco + "-journal")
+	if err != nil {
+		t.Fatalf("a transação não abriu o -journal: %v", err)
+	}
+	_ = tx.Rollback()
+	_ = conn.Close()
+	_ = db.Close()
+	if err := os.WriteFile(banco, arquivo, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(banco+"-journal", journal, 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Um -journal QUENTE da base instalada (o Agent morreu no meio de uma gravação)
+// tem de ir para o nome que o SQLite procura ao lado da cópia com data
+// (<cópia>-journal). Com outro nome, quem abrir a cópia vê a gravação pela
+// metade, e não a base que havia: a cópia "guardada" estaria estragada.
+func TestJournalQuenteDaBaseInstaladaFicaComACopia(t *testing.T) {
+	c := novo(t)
+	c.apontarRun() // o sinal (a): a base instalada não é aberta antes da troca
+	banco := semente.Caminho(c.dados)
+	limpo, err := os.ReadFile(banco)
+	if err != nil {
+		t.Fatal(err)
+	}
+	deixarJournalQuente(t, banco)
+	meio, err := os.ReadFile(banco)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Equal(meio, limpo) {
+		t.Fatal("precondição: a transação não chegou ao arquivo do banco; o teste não provaria nada")
+	}
+	// Precondição: o arquivo do banco SEM o -journal não é a base que havia
+	// (senão o par do -journal não faria diferença e o teste não provaria nada).
+	sozinho := filepath.Join(t.TempDir(), "sozinho.db")
+	if err := os.WriteFile(sozinho, meio, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if s, err := semente.Ler(context.Background(), sozinho); err == nil && s.Integridade == "ok" && s.Ditados == 4 && s.Marca == "instalada" {
+		t.Fatalf("precondição: sem o -journal o banco já parece íntegro (%+v); o teste não provaria nada", s)
+	}
+
+	if _, err := c.executar(); err != nil {
+		t.Fatal(err)
+	}
+	copia := filepath.Join(c.dados, nomeDoBanco+trazer.MarcaDaCopia+horaFixa+".db")
+	if _, err := os.Stat(copia + "-journal"); err != nil {
+		t.Errorf("o -journal não ficou ao lado da cópia com o nome que o SQLite procura: %v", err)
+	}
+	// Abrir a cópia (como a pessoa faria para recuperá-la) desfaz a gravação
+	// pela metade só se o -journal estiver no par certo.
+	got := c.contagens(copia)
+	if got.Integridade != "ok" || got.Ditados != 4 || got.Notas != 1 || got.Marca != "instalada" {
+		t.Errorf("a cópia da base instalada não é a base que havia: %+v", got)
+	}
+	if _, err := os.Stat(filepath.Join(c.dados, nomeDoBanco+"-journal")); err == nil {
+		t.Error("um -journal ficou ao lado do banco novo")
+	}
+}
+
+const nomeDoBanco = "historico.db"

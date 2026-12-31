@@ -616,23 +616,29 @@ func trocar(dados, preparo, hora string) (err error) {
 		desfazer = append(desfazer, func() { _ = os.Rename(para, de) })
 		return nil
 	}
-	guardar := func(nome, sufixo string) error {
+	// guardarComo renomeia nome (se existe) para destino, os dois na pasta de dados.
+	guardarComo := func(nome, destino string) error {
 		atual := filepath.Join(dados, nome)
 		if _, err := os.Lstat(atual); errors.Is(err, fs.ErrNotExist) {
 			return nil
 		} else if err != nil {
 			return err
 		}
-		return mover(atual, filepath.Join(dados, nome+MarcaDaCopia+hora+sufixo))
+		return mover(atual, filepath.Join(dados, destino))
 	}
+	guardar := func(nome, sufixo string) error { return guardarComo(nome, nome+MarcaDaCopia+hora+sufixo) }
 	banco := pastas.BancoDoHistorico
 	// O banco e os arquivos laterais dele: um -journal esquecido ao lado do
-	// banco NOVO seria desfeito sobre ele ao abrir.
-	if err = guardar(banco, ".db"); err != nil {
+	// banco NOVO seria desfeito sobre ele ao abrir. Cada lateral vai para o nome
+	// que o SQLite procura ao lado da CÓPIA (<cópia>-journal, -wal, -shm): um
+	// -journal quente fora desse par deixaria a cópia com a gravação pela metade,
+	// e um -wal fora dele, sem o que ainda não passou para o banco.
+	copiaDoBanco := banco + MarcaDaCopia + hora + ".db"
+	if err = guardarComo(banco, copiaDoBanco); err != nil {
 		return fmt.Errorf("trazer: guardando o banco da base instalada: %w", err)
 	}
 	for _, lateral := range []string{"-journal", "-wal", "-shm"} {
-		if err = guardar(banco+lateral, ".db"+lateral); err != nil {
+		if err = guardarComo(banco+lateral, copiaDoBanco+lateral); err != nil {
 			return fmt.Errorf("trazer: guardando o banco da base instalada: %w", err)
 		}
 	}
