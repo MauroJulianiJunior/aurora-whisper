@@ -116,14 +116,19 @@ func Desligar() error {
 }
 
 // ValorDoRun devolve o valor gravado em ChaveRun (o comando, com as aspas), e
-// se ele existe. Só lê.
-func ValorDoRun() (string, bool, error) {
-	k, err := registry.OpenKey(registry.CURRENT_USER, ChaveRun, registry.QUERY_VALUE)
+// se ele existe. Só lê. A CHAVE Run ausente (há Windows sem ela, como o runner
+// do CI) é o mesmo que o valor ausente: "não existe", sem erro.
+func ValorDoRun() (string, bool, error) { return valorEm(ChaveRun) }
+
+// valorEm lê NomeDoValor na chave de HKCU; separado para o teste provar a chave
+// ausente sem tocar no Run de verdade.
+func valorEm(chave string) (string, bool, error) {
+	k, err := registry.OpenKey(registry.CURRENT_USER, chave, registry.QUERY_VALUE)
 	if errors.Is(err, registry.ErrNotExist) {
 		return "", false, nil
 	}
 	if err != nil {
-		return "", false, fmt.Errorf("autostart: abrindo %s: %w", ChaveRun, err)
+		return "", false, fmt.Errorf("autostart: abrindo %s: %w", chave, err)
 	}
 	defer k.Close()
 	valor, _, err := k.GetStringValue(NomeDoValor)

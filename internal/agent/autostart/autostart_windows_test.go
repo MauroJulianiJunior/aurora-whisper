@@ -37,3 +37,13 @@ func TestTrocarValorDoRunRecusadoSobGoTest(t *testing.T) {
 		t.Fatalf("TrocarValorDoRun sob go test = %v, want ErrDisabledInTest", err)
 	}
 }
+
+// A chave inteira ausente (o runner do CI não tem HKCU\...\Run) é "não existe",
+// sem erro: o subcomando do instalador cai em "nada a fazer", e não em falha.
+// Só lê, numa chave que ninguém cria.
+func TestValorComAChaveAusenteNaoEErro(t *testing.T) {
+	valor, existe, err := valorEm(`Software\AuroraWhisper-teste-chave-que-nao-existe`)
+	if err != nil || existe || valor != "" {
+		t.Fatalf("valorEm(chave ausente) = %q, %v, %v; want \"\", false, nil", valor, existe, err)
+	}
+}
