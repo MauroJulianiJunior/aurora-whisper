@@ -63,6 +63,18 @@ function Aprovados() {
     if ($p) { return ($p.AuroraWhisper -join ',') } else { return '' }
 }
 
+# Cria a chave do registro SO quando ela falta (o runner do CI nao tem
+# HKCU\...\Run nem StartupApproved\Run). Nunca New-Item -Force numa chave que ja
+# existe: isso a recria vazia, apagando os valores dos outros programas.
+function GarantirChave([string]$Chave) {
+    if (-not (Test-Path -Path $Chave)) { New-Item -Path $Chave -Force | Out-Null }
+}
+# Grava SO o valor Run\AuroraWhisper (criando a chave Run, se faltar).
+function GravarRun([string]$Valor) {
+    GarantirChave $ChaveRun
+    New-ItemProperty -Path $ChaveRun -Name AuroraWhisper -PropertyType String -Force -Value $Valor | Out-Null
+}
+
 # Volta tudo ao que uma maquina sem o Aurora Whisper teria (so as pastas e chaves de teste).
 function Limpar() {
     Remove-Item -LiteralPath $Dados -Recurse -Force -ErrorAction SilentlyContinue
@@ -113,9 +125,9 @@ switch ($Cenario) {
         Limpar
         [void](Ajudar 'semear-portatil' $Bin)
         [void](Ajudar 'semear-instalado' $Dados)
-        New-ItemProperty -Path $ChaveRun -Name AuroraWhisper -PropertyType String -Force -Value ('"' + (Join-Path $Bin 'aurora-whisper-agent.exe') + '"') | Out-Null
+        GravarRun ('"' + (Join-Path $Bin 'aurora-whisper-agent.exe') + '"')
         # O Windows tinha DESLIGADO o item: o estado tem de sobreviver ao reapontar.
-        New-Item -Path $ChaveAprovados -Force | Out-Null
+        GarantirChave $ChaveAprovados
         New-ItemProperty -Path $ChaveAprovados -Name AuroraWhisper -PropertyType Binary -Force -Value ([byte[]](3, 0, 0, 0, 1, 2, 3, 4, 5, 6, 7, 8)) | Out-Null
         $aprovadosAntes = Aprovados
         [void](Cofre 'cofre-gravar' 'nuvem-portatil' $TokenPortatil)
@@ -157,7 +169,7 @@ switch ($Cenario) {
         # O Agent instalado gravou mais um ditado depois da copia.
         [void](Ajudar 'acrescentar' $Dados)
         # E alguem religou o portatil: nada disso pode ser desfeito pelo Setup.
-        New-ItemProperty -Path $ChaveRun -Name AuroraWhisper -PropertyType String -Force -Value ('"' + (Join-Path $Bin 'aurora-whisper-agent.exe') + '"') | Out-Null
+        GravarRun ('"' + (Join-Path $Bin 'aurora-whisper-agent.exe') + '"')
         [void](Cofre 'cofre-gravar' 'nuvem-portatil' $TokenPortatil)
         $antes = [ordered]@{
             banco = Hash (Join-Path $Dados 'historico.db'); dic = Hash (Join-Path $Dados 'dicionario.json')
@@ -185,7 +197,7 @@ switch ($Cenario) {
         Limpar
         [void](Ajudar 'semear-instalado' $Dados)
         [void](Ajudar 'acrescentar' $Dados)   # a base instalada tem uso proprio
-        New-ItemProperty -Path $ChaveRun -Name AuroraWhisper -PropertyType String -Force -Value ('"' + $ExeInstalado + '"') | Out-Null
+        GravarRun ('"' + $ExeInstalado + '"')
         [void](Cofre 'cofre-gravar' 'nuvem' $TokenInstalado)
         $antes = [ordered]@{ banco = Hash (Join-Path $Dados 'historico.db'); dic = Hash (Join-Path $Dados 'dicionario.json')
             imagens = (Ajudar 'hash-arvore' (Join-Path $Dados 'notas-imagens')).Saida; run = Run }
