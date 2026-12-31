@@ -41,6 +41,7 @@ const (
 	saidaTrazerTrouxe    = 10 // trouxe os dados
 	saidaTrazerRecusou   = 11 // recusou ou falhou; nada foi apagado
 	saidaTrazerPendencia = 12 // trouxe os dados, mas a nuvem ou o início ficou por fazer
+	saidaTrazerNaoCopiou = 13 // achou o portátil, mas a regra mandou não copiar (nada foi tocado)
 )
 
 // registroDoAgent liga trazer.RegistroDoWindows ao pacote autostart.
@@ -63,16 +64,44 @@ func subcomando(args []string) (int, bool) {
 	return executarTrazer(resultado), true
 }
 
+// dependenciasDoTrazer é o que o subcomando pede ao sistema; os testes trocam.
+type dependenciasDoTrazer struct {
+	Instancia  func() (func(), error)
+	Executavel func() (string, error)
+	Pastas     func() (pastas.Pastas, error)
+	AbrirLog   func(pastas.Pastas) func()
+	Executar   func(context.Context, trazer.Config) (trazer.Resultado, error)
+}
+
 func executarTrazer(arquivoDoResultado string) int {
-	exe, err := os.Executable()
+	return rodarTrazer(dependenciasDoTrazer{
+		Instancia:  tomarInstanciaParaTrazer,
+		Executavel: os.Executable,
+		Pastas:     func() (pastas.Pastas, error) { return resolverPastas(pastas.Sistema()) },
+		AbrirLog:   func(pp pastas.Pastas) func() { return configurarLog(pp, perfilDoUsuario()) },
+		Executar:   trazer.Executar,
+	}, arquivoDoResultado)
+}
+
+// rodarTrazer toma o mutex do Agent ANTES de qualquer outra coisa (inclusive de
+// resolver as pastas e de abrir, e possivelmente girar, o agent.log): com um
+// Agent aberto, recusa sem ter tocado em nada, e nenhum Agent abre enquanto isto
+// trabalha.
+func rodarTrazer(d dependenciasDoTrazer, arquivoDoResultado string) int {
+	liberar, err := d.Instancia()
 	if err != nil {
 		return saidaTrazerRecusou
 	}
-	pp, err := resolverPastas(pastas.Sistema())
+	defer liberar()
+	exe, err := d.Executavel()
 	if err != nil {
 		return saidaTrazerRecusou
 	}
-	fecharLog := configurarLog(pp, perfilDoUsuario())
+	pp, err := d.Pastas()
+	if err != nil {
+		return saidaTrazerRecusou
+	}
+	fecharLog := d.AbrirLog(pp)
 	defer fecharLog()
 	log := slog.Default()
 	if pp.Modo() != pastas.ModoLocalAppData {
@@ -81,25 +110,27 @@ func executarTrazer(arquivoDoResultado string) int {
 		log.Warn("trazer: só roda no Agent instalado; nada foi feito", "dados", string(pp.Modo()))
 		return saidaTrazerRecusou
 	}
-	r, err := trazer.Executar(context.Background(), trazer.Config{
+	r, err := d.Executar(context.Background(), trazer.Config{
 		Dados:         pp.Dados(),
 		ExeInstalado:  exe,
 		CaminhoPadrao: caminhoPadraoDoPortatil,
 		Registro:      registroDoAgent{},
 		Cofre:         chaves.NovoGerenciador(),
-		Instancia:     tomarInstanciaParaTrazer,
-		Agora:         time.Now,
-		Log:           log,
+		// O mutex já está nas nossas mãos (acima).
+		Instancia: func() (func(), error) { return func() {}, nil },
+		Agora:     time.Now,
+		Log:       log,
 	})
 	codigo := codigoDeSaidaDoTrazer(r, err)
 	if err != nil {
+		// O erro já vem sem caminho (internal/agent/trazer).
 		log.Warn("trazer: não foi possível trazer os dados do portátil; nada foi apagado", "err", err)
 	}
 	if codigo == saidaTrazerTrouxe || codigo == saidaTrazerPendencia {
 		if arquivoDoResultado != "" {
 			texto := fmt.Sprintf("trouxe\n%d\n%d\n", r.Ditados, r.Notas)
 			if err := os.WriteFile(arquivoDoResultado, []byte(texto), 0o600); err != nil {
-				log.Warn("trazer: não consegui gravar o arquivo do resultado", "err", err)
+				log.Warn("trazer: não consegui gravar o arquivo do resultado")
 			}
 		}
 	}
@@ -124,6 +155,8 @@ func codigoDeSaidaDoTrazer(r trazer.Resultado, err error) int {
 	switch {
 	case err != nil:
 		return saidaTrazerRecusou
+	case r.Situacao == trazer.NaoCopiou:
+		return saidaTrazerNaoCopiou
 	case r.Situacao == trazer.Trouxe && r.Pendente():
 		return saidaTrazerPendencia
 	case r.Situacao == trazer.Trouxe:

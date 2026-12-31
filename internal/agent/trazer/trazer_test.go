@@ -16,6 +16,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -55,9 +56,13 @@ type cofreFalso struct {
 	corromperInstalado   bool // Gravar("nuvem") guarda outro valor
 	falharInstalado      bool // Gravar("nuvem") dá erro
 	falharApagarPortatil bool
+	gravacoesDoInstalado int
 }
 
 func (c *cofreFalso) Gravar(p, v string) error {
+	if p == "nuvem" {
+		c.gravacoesDoInstalado++
+	}
 	if p == "nuvem" && c.falharInstalado {
 		return errors.New("cofre recusou")
 	}
@@ -386,27 +391,70 @@ func TestSinalPadraoSemBaseInstaladaTambemTraz(t *testing.T) {
 	}
 }
 
-func TestNaoCopiaQuandoABaseInstaladaTemUsoProprio(t *testing.T) {
-	casos := map[string]semente.Banco{
-		"ditado deste PC":               {Ditados: []semente.Ditado{{ID: "x1", Texto: "ditei aqui"}}},
-		"ditado deste PC na lixeira":    {Ditados: []semente.Ditado{{ID: "x1", Lixeira: true}}},
-		"nota criada aqui, não subiu":   {Notas: []semente.Nota{{ID: "xn"}}},
-		"ditado do PC entre os de fora": {Ditados: []semente.Ditado{{ID: "y1", Aparelho: "dev-outro"}, {ID: "y2"}}},
+// nProprios são n ditados criados neste aparelho.
+func nProprios(prefixo string, n int) semente.Banco {
+	var b semente.Banco
+	for i := 0; i < n; i++ {
+		b.Ditados = append(b.Ditados, semente.Ditado{ID: fmt.Sprintf("%s-%03d", prefixo, i), Texto: "proprio"})
 	}
-	for nome, extra := range casos {
-		t.Run(nome, func(t *testing.T) {
+	return b
+}
+
+// O sinal (b) copia quando o portátil tem MAIS itens próprios que a base
+// instalada e a instalada tem no máximo 20; senão, não toca em nada. O portátil
+// do cenário tem 4 itens próprios (3 ditados e 1 nota).
+func TestSinalPadraoUsoProprioDaBaseInstalada(t *testing.T) {
+	casos := []struct {
+		nome         string
+		instalado    int // itens próprios na base instalada (além dos que desceram)
+		portatilMais int // ditados próprios a acrescentar ao portátil (4 + isto)
+		copia        bool
+	}{
+		{"um ditado só: copia, o portátil tem mais", 1, 0, true},
+		{"dois ditados e o portátil com 4: copia", 2, 0, true},
+		{"empate (4 e 4): não copia", 4, 0, false},
+		{"o instalado tem mais (5 contra 4): não copia", 5, 0, false},
+		{"20 contra 25: copia (o limite é 20 inclusive)", 20, 21, true},
+		{"21 contra 40: não copia (passou de 20)", 21, 36, false},
+		{"muito uso real contra o bin de teste", 300, 0, false},
+	}
+	for _, k := range casos {
+		t.Run(k.nome, func(t *testing.T) {
 			c := novo(t)
-			if err := semente.Acrescentar(context.Background(), semente.Caminho(c.dados), extra); err != nil {
-				t.Fatal(err)
+			if k.instalado > 0 {
+				if err := semente.Acrescentar(context.Background(), semente.Caminho(c.dados), nProprios("inst", k.instalado)); err != nil {
+					t.Fatal(err)
+				}
 			}
-			antes := hashDaArvore(t, c.dados)
+			if k.portatilMais > 0 {
+				if err := semente.Acrescentar(context.Background(), semente.Caminho(c.bin), nProprios("port", k.portatilMais)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			binAntes, antes := hashDaArvore(t, c.bin), hashDaArvore(t, c.dados)
 			r, err := c.executar()
-			if err != nil || r.Situacao != trazer.NadaAFazer {
-				t.Fatalf("r = %+v, err = %v", r, err)
+			if err != nil {
+				t.Fatalf("err = %v", err)
 			}
-			if hashDaArvore(t, c.dados) != antes {
-				t.Error("a pasta de dados mudou")
+			if k.copia {
+				if r.Situacao != trazer.Trouxe || r.Sinal != trazer.SinalPadrao {
+					t.Fatalf("r = %+v, queria copiar", r)
+				}
+				if len(c.copiasAntes()) == 0 {
+					t.Error("copiou sem a cópia de segurança de sempre")
+				}
+			} else {
+				if r.Situacao != trazer.NaoCopiou || r.Motivo != trazer.MotivoUsoProprio {
+					t.Fatalf("r = %+v, queria NaoCopiou/uso-proprio", r)
+				}
+				if hashDaArvore(t, c.dados) != antes {
+					t.Error("a pasta de dados mudou")
+				}
 			}
+			if hashDaArvore(t, c.bin) != binAntes {
+				t.Error("o bin mudou")
+			}
+			c.semPreparoSobrando()
 		})
 	}
 }
@@ -941,3 +989,218 @@ func TestJournalQuenteDaBaseInstaladaFicaComACopia(t *testing.T) {
 }
 
 const nomeDoBanco = "historico.db"
+
+// ---- Renames: tentar de novo com espera curta -------------------------------
+
+func TestRenameTransitorioTentaDeNovo(t *testing.T) {
+	c := novo(t)
+	c.apontarRun()
+	falhas := 0
+	restaura := trazer.FixarRenomear(func(de, para string) error {
+		if falhas < 3 { // o antivírus segurando o arquivo
+			falhas++
+			return &os.LinkError{Op: "rename", Old: de, New: para, Err: fs.ErrPermission}
+		}
+		return os.Rename(de, para)
+	}, 2*time.Second, time.Millisecond)
+	defer restaura()
+	r, err := c.executar()
+	if err != nil || r.Situacao != trazer.Trouxe {
+		t.Fatalf("r = %+v, err = %v", r, err)
+	}
+	if falhas != 3 {
+		t.Errorf("falhou %d vezes, esperava 3 tentativas perdidas", falhas)
+	}
+	if c.contagens(semente.Caminho(c.dados)).Marca != "portatil" {
+		t.Error("a base do portátil não entrou")
+	}
+}
+
+func TestRenameQueNuncaDeixaParaDesfazERegistraSeODesfazerFalha(t *testing.T) {
+	c := novo(t)
+	c.apontarRun()
+	antes := hashDaArvore(t, c.dados)
+	chamadas := 0
+	restaura := trazer.FixarRenomear(func(de, para string) error {
+		chamadas++
+		if chamadas <= 1 { // a primeira (guardar o banco) passa
+			return os.Rename(de, para)
+		}
+		// a segunda falha para sempre, e o desfazer da primeira também
+		return &os.LinkError{Op: "rename", Old: de, New: para, Err: errors.New("recusado")}
+	}, 20*time.Millisecond, time.Millisecond)
+	defer restaura()
+	if _, err := c.executar(); err == nil {
+		t.Fatal("devia falhar")
+	}
+	if !strings.Contains(c.log.String(), "desfazer") {
+		t.Errorf("o log não diz que o desfazer falhou:\n%s", c.log.String())
+	}
+	if strings.Contains(c.log.String(), c.raiz) {
+		t.Error("o log leva caminho")
+	}
+	_ = antes
+}
+
+func TestRenameDeAcessoNegadoSoEsperaOTempoCurto(t *testing.T) {
+	c := novo(t)
+	c.apontarRun()
+	antes := hashDaArvore(t, c.dados)
+	restaura := trazer.FixarRenomear(func(de, para string) error {
+		return &os.LinkError{Op: "rename", Old: de, New: para, Err: syscall.EACCES}
+	}, 30*time.Millisecond, 5*time.Millisecond)
+	defer restaura()
+	ini := time.Now()
+	_, err := c.executar()
+	if err == nil {
+		t.Fatal("devia falhar")
+	}
+	if time.Since(ini) > 3*time.Second {
+		t.Error("esperou demais")
+	}
+	if hashDaArvore(t, c.dados) != antes {
+		t.Error("a falha deixou a pasta de dados diferente")
+	}
+}
+
+// ---- A marca que não grava depois da troca -------------------------------------
+
+func TestMarcaQueFalhaDepoisDaTrocaSegueComTokenERunERetornaPendente(t *testing.T) {
+	c := novo(t)
+	c.apontarRun()
+	_ = c.cofre.Gravar("nuvem-portatil", tokenPortatil)
+	// Uma pasta onde o arquivo temporário da marca iria: gravar falha.
+	if err := os.MkdirAll(filepath.Join(c.dados, trazer.NomeDaMarca+".tmp", "x"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	r, err := c.executar()
+	if err != nil {
+		t.Fatalf("err = %v (a troca foi feita: não pode sair como falha)", err)
+	}
+	if r.Situacao != trazer.Trouxe || !r.SemMarca || !r.Pendente() {
+		t.Fatalf("r = %+v", r)
+	}
+	if c.contagens(semente.Caminho(c.dados)).Marca != "portatil" {
+		t.Error("os dados não vieram")
+	}
+	if v, _ := c.cofre.Ler("nuvem"); v != tokenPortatil {
+		t.Error("o token não passou")
+	}
+	if len(c.registro.gravados) != 1 {
+		t.Errorf("o Run não foi reapontado: %v", c.registro.gravados)
+	}
+}
+
+// ---- Privacidade: o erro não leva o caminho ------------------------------------
+
+func TestErrosNaoLevamCaminho(t *testing.T) {
+	t.Run("não consegue ler o banco do portátil", func(t *testing.T) {
+		c := novo(t)
+		c.apontarRun()
+		if err := os.Chmod(semente.Caminho(c.bin), 0); err != nil {
+			t.Fatal(err)
+		}
+		_, err := c.executar()
+		if err == nil {
+			t.Skip("o sistema de arquivos deixou ler um arquivo sem permissão (root?)")
+		}
+		if strings.Contains(err.Error(), c.raiz) || strings.Contains(c.log.String(), c.raiz) {
+			t.Errorf("o erro ou o log leva o caminho: %v", err)
+		}
+	})
+	t.Run("rename recusado", func(t *testing.T) {
+		c := novo(t)
+		c.apontarRun()
+		restaura := trazer.FixarRenomear(func(de, para string) error {
+			return &os.LinkError{Op: "rename", Old: de, New: para, Err: errors.New("recusado")}
+		}, time.Millisecond, time.Millisecond)
+		defer restaura()
+		_, err := c.executar()
+		if err == nil {
+			t.Fatal("devia falhar")
+		}
+		if strings.Contains(err.Error(), c.raiz) || strings.Contains(c.log.String(), c.raiz) {
+			t.Errorf("o erro ou o log leva o caminho: %v", err)
+		}
+	})
+}
+
+// ---- Sobras de preparo ------------------------------------------------------------
+
+func TestSobraDePreparoDeUmaQuedaSaiNoComecoDaRodada(t *testing.T) {
+	sobra := func(c *cenario) string {
+		p := filepath.Join(c.dados, ".trazer-20200101-000000")
+		escrever(c.t, filepath.Join(p, "origem.db"), "COPIA DO BANCO")
+		return p
+	}
+	t.Run("rodada que copia", func(t *testing.T) {
+		c := novo(t)
+		c.apontarRun()
+		p := sobra(c)
+		if _, err := c.executar(); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := os.Stat(p); err == nil {
+			t.Error("a sobra continua")
+		}
+	})
+	t.Run("rodada em que não há nada a fazer", func(t *testing.T) {
+		c := novo(t)
+		os.Remove(semente.Caminho(c.bin))
+		p := sobra(c)
+		if _, err := c.executar(); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := os.Stat(p); err == nil {
+			t.Error("a sobra continua")
+		}
+	})
+	t.Run("rodada em que já está feito", func(t *testing.T) {
+		c := novo(t)
+		c.apontarRun()
+		if _, err := c.executar(); err != nil {
+			t.Fatal(err)
+		}
+		p := sobra(c)
+		if r, err := c.executar(); err != nil || r.Situacao != trazer.JaFeito {
+			t.Fatalf("r = %+v, err = %v", r, err)
+		}
+		if _, err := os.Stat(p); err == nil {
+			t.Error("a sobra continua")
+		}
+	})
+	t.Run("só pasta .trazer-*: um arquivo com esse nome fica", func(t *testing.T) {
+		c := novo(t)
+		c.apontarRun()
+		escrever(t, filepath.Join(c.dados, ".trazer-arquivo"), "meu")
+		if _, err := c.executar(); err != nil {
+			t.Fatal(err)
+		}
+		if c.lerArquivo(".trazer-arquivo") != "meu" {
+			t.Error("um arquivo foi apagado")
+		}
+	})
+}
+
+// ---- O token que não grava --------------------------------------------------------
+
+func TestTokenQueNaoGravaDeixaOPortatilENaoRegravaOAntigo(t *testing.T) {
+	c := novo(t)
+	c.apontarRun()
+	_ = c.cofre.Memoria.Gravar("nuvem", tokenAntigo)
+	_ = c.cofre.Memoria.Gravar("nuvem-portatil", tokenPortatil)
+	c.cofre.falharInstalado = true
+	r, _ := c.executar()
+	if r.Nuvem != trazer.PassoPendente {
+		t.Fatalf("r = %+v", r)
+	}
+	if v, _ := c.cofre.Ler("nuvem-portatil"); v != tokenPortatil {
+		t.Error("o token do portátil não ficou onde estava")
+	}
+	if v, _ := c.cofre.Ler("nuvem"); v != tokenAntigo {
+		t.Error("o token instalado mudou")
+	}
+	if c.cofre.gravacoesDoInstalado != 1 {
+		t.Errorf("houve %d gravações em nuvem; a restauração não devia regravar o antigo", c.cofre.gravacoesDoInstalado)
+	}
+}

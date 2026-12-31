@@ -112,6 +112,17 @@ const (
 	Trouxe Situacao = "trouxe"
 	// JaFeito: a cópia já existia (marca gravada); nada foi copiado.
 	JaFeito Situacao = "ja-feito"
+	// NaoCopiou: achou o portátil, mas a regra mandou não copiar (Motivo diz
+	// por quê). Nada foi tocado.
+	NaoCopiou Situacao = "nao-copiou"
+
+	// MotivoUsoProprio: a base instalada tem uso próprio demais para ser
+	// trocada pela do bin\ padrão (sinal b).
+	MotivoUsoProprio = "uso-proprio"
+	// LimiteDeProprios é o máximo de itens próprios (ditados e notas criados
+	// neste aparelho) que a base instalada pode ter para o sinal (b) ainda a
+	// trocar, e mesmo assim só se o portátil tiver mais.
+	LimiteDeProprios = 20
 )
 
 var (
@@ -158,10 +169,16 @@ type Resultado struct {
 	Ditados, Notas int
 	// Nuvem e Inicio: o estado desses passos (Passo*).
 	Nuvem, Inicio string
+	// Motivo: por que NaoCopiou.
+	Motivo string
+	// SemMarca: a cópia foi feita, mas não consegui gravar o registro dela.
+	SemMarca bool
 }
 
 // Pendente diz se algum passo ficou por fazer (a cópia foi feita).
-func (r Resultado) Pendente() bool { return r.Nuvem == PassoPendente || r.Inicio == PassoPendente }
+func (r Resultado) Pendente() bool {
+	return r.Nuvem == PassoPendente || r.Inicio == PassoPendente || r.SemMarca
+}
 
 // Marca é o conteúdo de portatil-trazido.json. Sem caminho: o nome da pasta
 // leva o do usuário do Windows.
@@ -175,6 +192,13 @@ type Marca struct {
 	Nuvem   string `json:"nuvem"`
 	Inicio  string `json:"inicio"`
 }
+
+// Ganchos dos testes (export_test.go): o rename do sistema e a espera por ele.
+var (
+	renomearArquivo  = os.Rename
+	esperaDeRenomear = 5 * time.Second
+	passoDeRenomear  = 250 * time.Millisecond
+)
 
 // Executar faz a rodada inteira. Erro devolvido = nada foi trocado (ou foi
 // desfeito); a exceção são os passos pendentes, que vão em Resultado.
@@ -191,13 +215,15 @@ func Executar(ctx context.Context, cfg Config) (Resultado, error) {
 		defer liberar()
 	}
 
+	limparSobras(cfg)
+
 	if marca, ok, err := lerMarca(cfg.Dados); err != nil {
 		return Resultado{}, err
 	} else if ok {
 		return terminarPendencias(cfg, marca)
 	}
 
-	origem, sinal, err := acharPortatil(ctx, cfg)
+	origem, sinal, propriosInstalados, err := acharPortatil(ctx, cfg)
 	if err != nil {
 		return Resultado{}, err
 	}
@@ -213,10 +239,10 @@ func Executar(ctx context.Context, cfg Config) (Resultado, error) {
 	hora := cfg.Agora().Format(formatoDaHora)
 	preparo := filepath.Join(cfg.Dados, ".trazer-"+hora)
 	if err := os.RemoveAll(preparo); err != nil {
-		return Resultado{}, fmt.Errorf("trazer: limpando a pasta de preparo: %w", err)
+		return Resultado{}, fmt.Errorf("trazer: limpando a pasta de preparo: %w", semCaminho(err))
 	}
 	if err := os.Mkdir(preparo, 0o700); err != nil {
-		return Resultado{}, fmt.Errorf("trazer: criando a pasta de preparo: %w", err)
+		return Resultado{}, fmt.Errorf("trazer: criando a pasta de preparo: %w", semCaminho(err))
 	}
 	// A pasta de preparo é nossa (acabou de ser criada aqui) e sai no fim,
 	// com o que sobrar dela.
@@ -233,10 +259,18 @@ func Executar(ctx context.Context, cfg Config) (Resultado, error) {
 		cfg.Log.Info("trazer: o banco do portátil não tem ditado nem nota; nada a trazer")
 		return Resultado{Situacao: NadaAFazer}, nil
 	}
+	// O sinal (b) só troca uma base com pouco uso próprio, e só se o portátil
+	// tiver mais: o dev com o instalado de uso real e um bin\ de teste não é tocado.
+	if sinal == SinalPadrao && propriosInstalados > 0 &&
+		(propriosInstalados > LimiteDeProprios || pronto.proprios <= propriosInstalados) {
+		cfg.Log.Info("trazer: achei o portátil padrão, mas a base instalada tem uso próprio; nada foi alterado",
+			"itens_proprios_instalado", propriosInstalados, "itens_proprios_portatil", pronto.proprios)
+		return Resultado{Situacao: NaoCopiou, Sinal: sinal, Motivo: MotivoUsoProprio}, nil
+	}
 	if err := prepararArquivos(origem, preparo, cfg.Dados); err != nil {
 		return Resultado{}, err
 	}
-	if err := trocar(cfg.Dados, preparo, hora); err != nil {
+	if err := trocar(cfg.Dados, preparo, hora, cfg.Log); err != nil {
 		cfg.Log.Warn("trazer: a troca falhou; o que foi movido voltou ao lugar", "err", err)
 		return Resultado{}, err
 	}
@@ -246,8 +280,12 @@ func Executar(ctx context.Context, cfg Config) (Resultado, error) {
 		Sha256: pronto.sha256, Ditados: pronto.ditados, Notas: pronto.notas,
 		Nuvem: PassoPendente, Inicio: PassoPendente,
 	}
+	// A troca já foi feita: um registro que não grava NÃO faz disso uma falha.
+	// Segue com a nuvem e o início, e tenta o registro de novo no fim.
+	semMarca := false
 	if err := gravarMarca(cfg.Dados, marca); err != nil {
-		return Resultado{}, err
+		cfg.Log.Warn("trazer: não consegui gravar o registro da cópia; sigo com a nuvem e o início", "err", err)
+		semMarca = true
 	}
 	cfg.Log.Info("trazer: banco, dicionário e imagens trazidos", "ditados", pronto.ditados, "notas", pronto.notas)
 
@@ -259,9 +297,64 @@ func Executar(ctx context.Context, cfg Config) (Resultado, error) {
 	}
 	if err := gravarMarca(cfg.Dados, marca); err != nil {
 		cfg.Log.Warn("trazer: não consegui atualizar o registro da cópia", "err", err)
+	} else {
+		semMarca = false
 	}
 	return Resultado{Situacao: Trouxe, Sinal: sinal, Ditados: pronto.ditados, Notas: pronto.notas,
-		Nuvem: marca.Nuvem, Inicio: marca.Inicio}, nil
+		Nuvem: marca.Nuvem, Inicio: marca.Inicio, SemMarca: semMarca}, nil
+}
+
+// limparSobras tira as pastas .trazer-* que uma queda deixou em Dados: cada
+// uma tem uma cópia do banco do portátil. Só pasta de verdade (nem link, nem
+// arquivo).
+func limparSobras(cfg Config) {
+	ents, err := os.ReadDir(cfg.Dados)
+	if err != nil {
+		return
+	}
+	for _, e := range ents {
+		if !e.IsDir() || !strings.HasPrefix(e.Name(), ".trazer-") {
+			continue
+		}
+		if err := os.RemoveAll(filepath.Join(cfg.Dados, e.Name())); err != nil {
+			cfg.Log.Warn("trazer: não consegui limpar a sobra de uma rodada anterior", "err", semCaminho(err))
+			continue
+		}
+		cfg.Log.Info("trazer: limpei a sobra de uma rodada anterior")
+	}
+}
+
+// semCaminho tira o caminho de um erro do sistema de arquivos (ele leva o nome
+// de usuário do Windows, que não vai para log nem para a tela) e deixa só o
+// motivo. O erro do rename (os.LinkError) leva os dois caminhos.
+func semCaminho(err error) error {
+	var pe *fs.PathError
+	if errors.As(err, &pe) {
+		return pe.Err
+	}
+	var le *os.LinkError
+	if errors.As(err, &le) {
+		return le.Err
+	}
+	return err
+}
+
+// renomear é o os.Rename que tenta de novo, por pouco tempo, quando o Windows
+// devolve acesso negado ou violação de compartilhamento (um antivírus olhando
+// o arquivo), como o robustio do Go.
+func renomear(de, para string) error {
+	limite := time.Now().Add(esperaDeRenomear)
+	for {
+		err := renomearArquivo(de, para)
+		if err == nil || !renomearTransitorio(err) || !time.Now().Before(limite) {
+			return err
+		}
+		time.Sleep(passoDeRenomear)
+	}
+}
+
+func renomearTransitorio(err error) bool {
+	return errors.Is(err, fs.ErrPermission) || violacaoDeCompartilhamento(err)
 }
 
 // terminarPendencias é a rodada com a cópia já feita: não copia nada; só
@@ -289,34 +382,31 @@ func terminarPendencias(cfg Config, m Marca) (Resultado, error) {
 // Achar o portátil
 // ---------------------------------------------------------------------------
 
-// acharPortatil devolve a pasta do portátil e o sinal, ou "" se nenhum vale.
-func acharPortatil(ctx context.Context, cfg Config) (string, string, error) {
+// acharPortatil devolve a pasta do portátil, o sinal e, no sinal (b), quantos
+// itens próprios a base instalada tem; ou "" se nenhum sinal vale.
+func acharPortatil(ctx context.Context, cfg Config) (string, string, int, error) {
 	valor, existe, err := cfg.Registro.LerRun()
 	if err != nil {
-		return "", "", fmt.Errorf("trazer: lendo o início com o Windows: %w", err)
+		return "", "", 0, fmt.Errorf("trazer: lendo o início com o Windows: %w", semCaminho(err))
 	}
 	if existe {
 		if exe := executavelDoRun(valor); exe != "" {
 			pasta := filepath.Dir(exe)
 			if !mesmaPasta(pasta, filepath.Dir(cfg.ExeInstalado)) && ehArquivo(filepath.Join(pasta, pastas.BancoDoHistorico)) {
-				return pasta, SinalRun, nil
+				return pasta, SinalRun, 0, nil
 			}
 		}
 	}
 
 	// (b) só sem (a).
 	if cfg.CaminhoPadrao == "" || !ehArquivo(filepath.Join(cfg.CaminhoPadrao, pastas.BancoDoHistorico)) {
-		return "", "", nil
+		return "", "", 0, nil
 	}
-	usada, err := baseInstaladaEmUso(ctx, filepath.Join(cfg.Dados, pastas.BancoDoHistorico))
+	proprios, err := propriosDaBaseInstalada(ctx, filepath.Join(cfg.Dados, pastas.BancoDoHistorico))
 	if err != nil {
-		return "", "", fmt.Errorf("trazer: não consegui conferir a base instalada: %w", err)
+		return "", "", 0, fmt.Errorf("trazer: não consegui conferir a base instalada: %w", semCaminho(err))
 	}
-	if usada {
-		cfg.Log.Info("trazer: a base instalada tem uso próprio; o caminho padrão não vale como sinal")
-		return "", "", nil
-	}
-	return cfg.CaminhoPadrao, SinalPadrao, nil
+	return cfg.CaminhoPadrao, SinalPadrao, proprios, nil
 }
 
 // executavelDoRun tira as aspas do valor Run e devolve o caminho do executável.
@@ -385,28 +475,33 @@ func contar(ctx context.Context, db *sql.DB, consulta string) (int, error) {
 	return n, nil
 }
 
-// baseInstaladaEmUso: há ditado ou nota criado NESTE aparelho. Sem arquivo, não.
-func baseInstaladaEmUso(ctx context.Context, caminho string) (bool, error) {
+// propriosDaBaseInstalada conta os itens (ditados e notas) criados NESTE
+// aparelho na base instalada. Sem arquivo, zero.
+func propriosDaBaseInstalada(ctx context.Context, caminho string) (int, error) {
 	if !ehArquivo(caminho) {
-		return false, nil
+		return 0, nil
 	}
 	db, err := abrirBanco(caminho, true)
 	if err != nil {
-		return false, err
+		return 0, err
 	}
 	defer db.Close()
 	if err := conferirIntegridade(ctx, db); err != nil {
-		return false, err
+		return 0, err
 	}
+	return contarProprios(ctx, db)
+}
+
+func contarProprios(ctx context.Context, db *sql.DB) (int, error) {
 	d, err := contar(ctx, db, sqlDitadosDaqui)
 	if err != nil {
-		return false, err
+		return 0, err
 	}
 	n, err := contar(ctx, db, sqlNotasDaqui)
 	if err != nil {
-		return false, err
+		return 0, err
 	}
-	return d+n > 0, nil
+	return d + n, nil
 }
 
 func conferirIntegridade(ctx context.Context, db *sql.DB) error {
@@ -436,6 +531,7 @@ type bancoPronto struct {
 	sha256                   string
 	ditados, notas           int // ativos
 	todosDitados, todasNotas int
+	proprios                 int // criados neste aparelho
 }
 
 // prepararBanco copia o banco (e o -wal ou -journal, se houver) para preparo,
@@ -445,12 +541,12 @@ func prepararBanco(ctx context.Context, origem, preparo string) (bancoPronto, er
 	var pronto bancoPronto
 	copia := filepath.Join(preparo, "origem.db")
 	if err := copiarArquivo(origem, copia); err != nil {
-		return pronto, fmt.Errorf("trazer: copiando o banco: %w", err)
+		return pronto, fmt.Errorf("trazer: copiando o banco: %w", semCaminho(err))
 	}
 	for _, lateral := range []string{"-wal", "-journal"} {
 		if ehArquivo(origem + lateral) {
 			if err := copiarArquivo(origem+lateral, copia+lateral); err != nil {
-				return pronto, fmt.Errorf("trazer: copiando o banco: %w", err)
+				return pronto, fmt.Errorf("trazer: copiando o banco: %w", semCaminho(err))
 			}
 		}
 	}
@@ -489,6 +585,10 @@ func prepararBanco(ctx context.Context, origem, preparo string) (bancoPronto, er
 			return pronto, fmt.Errorf("%w: %v", ErrBancoInvalido, err)
 		}
 	}
+	if pronto.proprios, err = contarProprios(ctx, novo); err != nil {
+		novo.Close()
+		return pronto, fmt.Errorf("%w: %v", ErrBancoInvalido, err)
+	}
 	if err := novo.Close(); err != nil {
 		return pronto, fmt.Errorf("%w: %v", ErrBancoInvalido, err)
 	}
@@ -520,12 +620,12 @@ func ehCopiaAntes(nome string) bool {
 func prepararArquivos(origem, preparo, dados string) error {
 	if ehArquivo(filepath.Join(origem, NomeDoDicionario)) {
 		if err := copiarArquivo(filepath.Join(origem, NomeDoDicionario), filepath.Join(preparo, NomeDoDicionario)); err != nil {
-			return fmt.Errorf("trazer: copiando o dicionário: %w", err)
+			return fmt.Errorf("trazer: copiando o dicionário: %w", semCaminho(err))
 		}
 	}
 	imgs := filepath.Join(preparo, NomeDasImagens)
 	if err := os.Mkdir(imgs, 0o700); err != nil {
-		return fmt.Errorf("trazer: preparando as imagens: %w", err)
+		return fmt.Errorf("trazer: preparando as imagens: %w", semCaminho(err))
 	}
 	if entradas, err := os.ReadDir(filepath.Join(origem, NomeDasImagens)); err == nil {
 		for _, e := range entradas {
@@ -534,19 +634,19 @@ func prepararArquivos(origem, preparo, dados string) error {
 				continue
 			}
 			if err := copiarArquivo(filepath.Join(origem, NomeDasImagens, e.Name()), filepath.Join(imgs, e.Name())); err != nil {
-				return fmt.Errorf("trazer: copiando as imagens: %w", err)
+				return fmt.Errorf("trazer: copiando as imagens: %w", semCaminho(err))
 			}
 		}
 	} else if !errors.Is(err, fs.ErrNotExist) {
-		return fmt.Errorf("trazer: lendo as imagens: %w", err)
+		return fmt.Errorf("trazer: lendo as imagens: %w", semCaminho(err))
 	}
 	copias := filepath.Join(preparo, "copias")
 	if err := os.Mkdir(copias, 0o700); err != nil {
-		return fmt.Errorf("trazer: preparando as cópias do banco: %w", err)
+		return fmt.Errorf("trazer: preparando as cópias do banco: %w", semCaminho(err))
 	}
 	entradas, err := os.ReadDir(origem)
 	if err != nil {
-		return fmt.Errorf("trazer: lendo a pasta do portátil: %w", err)
+		return fmt.Errorf("trazer: lendo a pasta do portátil: %w", semCaminho(err))
 	}
 	for _, e := range entradas {
 		if !e.Type().IsRegular() || !ehCopiaAntes(e.Name()) {
@@ -557,7 +657,7 @@ func prepararArquivos(origem, preparo, dados string) error {
 			continue
 		}
 		if err := copiarArquivo(filepath.Join(origem, e.Name()), filepath.Join(copias, e.Name())); err != nil {
-			return fmt.Errorf("trazer: copiando as cópias do banco: %w", err)
+			return fmt.Errorf("trazer: copiando as cópias do banco: %w", semCaminho(err))
 		}
 	}
 	return nil
@@ -600,7 +700,7 @@ func hashDoArquivo(caminho string) (string, error) {
 // trocar põe o que está em preparo na pasta de dados. O que o destino já tem e
 // vai ser substituído é renomeado ANTES (<nome>.antes-da-copia-<hora>...). Se
 // qualquer rename falhar, desfaz tudo na ordem inversa.
-func trocar(dados, preparo, hora string) (err error) {
+func trocar(dados, preparo, hora string, log *slog.Logger) (err error) {
 	var desfazer []func()
 	defer func() {
 		if err != nil {
@@ -610,10 +710,15 @@ func trocar(dados, preparo, hora string) (err error) {
 		}
 	}()
 	mover := func(de, para string) error {
-		if err := os.Rename(de, para); err != nil {
+		if err := renomear(de, para); err != nil {
 			return err
 		}
-		desfazer = append(desfazer, func() { _ = os.Rename(para, de) })
+		desfazer = append(desfazer, func() {
+			if err := renomear(para, de); err != nil {
+				log.Warn("trazer: não consegui desfazer um rename; o que foi guardado continua com o nome da cópia com data",
+					"err", semCaminho(err))
+			}
+		})
 		return nil
 	}
 	// guardarComo renomeia nome (se existe) para destino, os dois na pasta de dados.
@@ -635,38 +740,38 @@ func trocar(dados, preparo, hora string) (err error) {
 	// e um -wal fora dele, sem o que ainda não passou para o banco.
 	copiaDoBanco := banco + MarcaDaCopia + hora + ".db"
 	if err = guardarComo(banco, copiaDoBanco); err != nil {
-		return fmt.Errorf("trazer: guardando o banco da base instalada: %w", err)
+		return fmt.Errorf("trazer: guardando o banco da base instalada: %w", semCaminho(err))
 	}
 	for _, lateral := range []string{"-journal", "-wal", "-shm"} {
 		if err = guardarComo(banco+lateral, copiaDoBanco+lateral); err != nil {
-			return fmt.Errorf("trazer: guardando o banco da base instalada: %w", err)
+			return fmt.Errorf("trazer: guardando o banco da base instalada: %w", semCaminho(err))
 		}
 	}
 	temDicionario := ehArquivo(filepath.Join(preparo, NomeDoDicionario))
 	if temDicionario {
 		if err = guardar(NomeDoDicionario, ".json"); err != nil {
-			return fmt.Errorf("trazer: guardando o dicionário da base instalada: %w", err)
+			return fmt.Errorf("trazer: guardando o dicionário da base instalada: %w", semCaminho(err))
 		}
 	}
 	if err = guardar(NomeDasImagens, ""); err != nil {
-		return fmt.Errorf("trazer: guardando as imagens da base instalada: %w", err)
+		return fmt.Errorf("trazer: guardando as imagens da base instalada: %w", semCaminho(err))
 	}
 
 	if err = mover(filepath.Join(preparo, banco), filepath.Join(dados, banco)); err != nil {
-		return fmt.Errorf("trazer: pondo o banco no lugar: %w", err)
+		return fmt.Errorf("trazer: pondo o banco no lugar: %w", semCaminho(err))
 	}
 	if temDicionario {
 		if err = mover(filepath.Join(preparo, NomeDoDicionario), filepath.Join(dados, NomeDoDicionario)); err != nil {
-			return fmt.Errorf("trazer: pondo o dicionário no lugar: %w", err)
+			return fmt.Errorf("trazer: pondo o dicionário no lugar: %w", semCaminho(err))
 		}
 	}
 	if err = mover(filepath.Join(preparo, NomeDasImagens), filepath.Join(dados, NomeDasImagens)); err != nil {
-		return fmt.Errorf("trazer: pondo as imagens no lugar: %w", err)
+		return fmt.Errorf("trazer: pondo as imagens no lugar: %w", semCaminho(err))
 	}
 	copias, _ := os.ReadDir(filepath.Join(preparo, "copias"))
 	for _, c := range copias {
 		if err = mover(filepath.Join(preparo, "copias", c.Name()), filepath.Join(dados, c.Name())); err != nil {
-			return fmt.Errorf("trazer: pondo as cópias do banco no lugar: %w", err)
+			return fmt.Errorf("trazer: pondo as cópias do banco no lugar: %w", semCaminho(err))
 		}
 	}
 	return nil
@@ -682,7 +787,7 @@ func lerMarca(dados string) (Marca, bool, error) {
 		return Marca{}, false, nil
 	}
 	if err != nil {
-		return Marca{}, false, fmt.Errorf("trazer: lendo o registro da cópia: %w", err)
+		return Marca{}, false, fmt.Errorf("trazer: lendo o registro da cópia: %w", semCaminho(err))
 	}
 	var m Marca
 	if err := json.Unmarshal(b, &m); err != nil {
@@ -700,11 +805,11 @@ func gravarMarca(dados string, m Marca) error {
 	}
 	tmp := filepath.Join(dados, NomeDaMarca+".tmp")
 	if err := os.WriteFile(tmp, append(b, '\n'), 0o600); err != nil {
-		return fmt.Errorf("trazer: gravando o registro da cópia: %w", err)
+		return fmt.Errorf("trazer: gravando o registro da cópia: %w", semCaminho(err))
 	}
-	if err := os.Rename(tmp, filepath.Join(dados, NomeDaMarca)); err != nil {
+	if err := renomear(tmp, filepath.Join(dados, NomeDaMarca)); err != nil {
 		os.Remove(tmp)
-		return fmt.Errorf("trazer: gravando o registro da cópia: %w", err)
+		return fmt.Errorf("trazer: gravando o registro da cópia: %w", semCaminho(err))
 	}
 	return nil
 }
@@ -740,8 +845,9 @@ func passoDaNuvem(cfg Config) string {
 		}
 	}
 	if err := cfg.Cofre.Gravar(nuvem.NomeNoCofreInstalado, token); err != nil {
+		// Nada de "restaurar" o antigo: ele não casa com o banco trazido. O
+		// do portátil fica onde está, e o passo fica pendente.
 		cfg.Log.Warn("trazer: não consegui gravar o token no alvo instalado; o do portátil ficou onde estava", "err", err)
-		desfazer()
 		return PassoPendente
 	}
 	lido, err := cfg.Cofre.Ler(nuvem.NomeNoCofreInstalado)
