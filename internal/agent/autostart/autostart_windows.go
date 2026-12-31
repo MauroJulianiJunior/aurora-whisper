@@ -114,3 +114,46 @@ func Desligar() error {
 	}
 	return nil
 }
+
+// ValorDoRun devolve o valor gravado em ChaveRun (o comando, com as aspas), e
+// se ele existe. Só lê.
+func ValorDoRun() (string, bool, error) {
+	k, err := registry.OpenKey(registry.CURRENT_USER, ChaveRun, registry.QUERY_VALUE)
+	if errors.Is(err, registry.ErrNotExist) {
+		return "", false, nil
+	}
+	if err != nil {
+		return "", false, fmt.Errorf("autostart: abrindo %s: %w", ChaveRun, err)
+	}
+	defer k.Close()
+	valor, _, err := k.GetStringValue(NomeDoValor)
+	if errors.Is(err, registry.ErrNotExist) {
+		return "", false, nil
+	}
+	if err != nil {
+		return "", false, fmt.Errorf("autostart: lendo %s: %w", NomeDoValor, err)
+	}
+	return valor, true, nil
+}
+
+// TrocarValorDoRun troca SÓ o valor de ChaveRun, e só se ele já existe. Ao
+// contrário de Ligar, não toca em ChaveAprovados: se o Windows tinha desligado
+// o item, ele continua desligado (é o que o instalador faz ao reapontar o início
+// do Agent portátil para o instalado: o estado que a pessoa escolheu fica).
+func TrocarValorDoRun(valor string) error {
+	if err := sysinput.Guard(); err != nil {
+		return fmt.Errorf("autostart: %w", err)
+	}
+	k, err := registry.OpenKey(registry.CURRENT_USER, ChaveRun, registry.SET_VALUE|registry.QUERY_VALUE)
+	if err != nil {
+		return fmt.Errorf("autostart: abrindo %s para escrita: %w", ChaveRun, err)
+	}
+	defer k.Close()
+	if _, _, err := k.GetStringValue(NomeDoValor); err != nil {
+		return fmt.Errorf("autostart: lendo %s: %w", NomeDoValor, err)
+	}
+	if err := k.SetStringValue(NomeDoValor, valor); err != nil {
+		return fmt.Errorf("autostart: gravando %s: %w", NomeDoValor, err)
+	}
+	return nil
+}

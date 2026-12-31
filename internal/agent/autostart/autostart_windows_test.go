@@ -30,3 +30,10 @@ func TestEscritaRecusadaSobGoTest(t *testing.T) {
 		t.Fatalf("Ligado(%q) = %v, %v — a escrita recusada deixou rastro", exe, ligado, err)
 	}
 }
+
+// TrocarValorDoRun também passa pelo portão: sob go test ele não grava.
+func TestTrocarValorDoRunRecusadoSobGoTest(t *testing.T) {
+	if err := TrocarValorDoRun(`"C:\nao-existe\agente-de-teste.exe"`); !errors.Is(err, sysinput.ErrDisabledInTest) {
+		t.Fatalf("TrocarValorDoRun sob go test = %v, want ErrDisabledInTest", err)
+	}
+}

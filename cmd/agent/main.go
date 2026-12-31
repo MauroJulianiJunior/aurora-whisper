@@ -168,6 +168,13 @@ func main() {
 	sysinput.Enable()
 	defer sysinput.Disable()
 
+	// O subcomando do instalador (trazer os dados do Agent portátil): não abre
+	// bandeja, hook, microfone nem servidor de voz. Ver cmd/agent/trazer.go.
+	if codigo, ok := subcomando(os.Args[1:]); ok {
+		sysinput.Disable() // os.Exit não roda defers
+		os.Exit(codigo)
+	}
+
 	// Um Agent por sessão, e verificado antes de TUDO — inclusive do log.
 	// O segundo precisa sair sem ter tocado em nada: nem no whisper-server,
 	// nem no hook, nem no agent.log. Antes, ele abria o log e o girava na
