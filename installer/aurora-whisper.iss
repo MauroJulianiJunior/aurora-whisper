@@ -21,6 +21,15 @@
 ;   - ao terminar, oferece abrir o Agent (marcado);
 ;   - NAO liga o "Iniciar com o Windows" (decisao 3): quem liga e a pessoa,
 ;     pela bandeja. Por isso nao ha secao [Registry] neste arquivo;
+;   - TRAZ os dados do Agent portatil (o bin\ de desenvolvimento) para o
+;     instalado, quando ha um (ADR-018, decisao 11, mudada pelo Mauro em
+;     31-dez-2026; antes a migracao era manual). Depois de copiar os arquivos e
+;     ANTES do "Abrir agora" (e tambem no modo silencioso), roda o proprio Agent
+;     instalado com --trazer-dados-do-portatil. Toda a logica esta em Go
+;     (internal/agent/trazer); o Inno so chama e le o codigo de saida. O Agent
+;     guarda com data tudo o que substitui, nao toca no bin\ e, se o Run apontava
+;     para o portatil, reaponta para o instalado (nao liga nada que estivesse
+;     desligado: isso continua sendo da pessoa);
 ;   - fecha o Agent antes de instalar e de desinstalar (taskkill sem /F, e
 ;     espera o mutex do Agent sumir, com teto);
 ;   - confere o runtime do Visual C++ (x64) e, se faltar, baixa o oficial da
@@ -70,6 +79,13 @@
 ; O alvo do modo portatil (o bin\ de desenvolvimento) nao e instalado, e o
 ; desinstalador nao o toca.
 #define AlvoDaChaveNuvem "AuroraWhisper/nuvem"
+; cmd/agent/trazer.go: o subcomando que traz os dados do Agent portatil, o argumento
+; do arquivo do resultado e os codigos de saida (um teste confere cada um).
+#define SubcomandoTrazer "--trazer-dados-do-portatil"
+#define ArgumentoResultado "--resultado="
+#define SaidaTrazerTrouxe 10
+#define SaidaTrazerRecusou 11
+#define SaidaTrazerPendencia 12
 
 ; ---- O runtime do Visual C++ ------------------------------------------------
 ; A versao minima e a do linker (toolset) dos binarios do whisper.cpp que vao no
@@ -179,6 +195,9 @@ Filename: "{app}\{#NomeDoExe}"; Description: "{cm:AbrirAgora}"; Flags: nowait po
 AbrirAgora=Abrir o Aurora Whisper agora
 AvisoVc=Visual C++: o Aurora Whisper precisa do "Microsoft Visual C++ Redistributable" (x64, versão 14.51 ou mais nova), e ele não foi encontrado (ou é mais antigo) nesta máquina. O instalador vai baixá-lo da Microsoft (aka.ms/vc14/vc_redist.x64.exe) e executá-lo. O Windows vai pedir permissão de administrador uma vez. É a única conexão de rede do instalador, e só acontece agora.
 VcFalhou=Não foi possível instalar o Visual C++ (sem rede, permissão negada ou o arquivo baixado não passou na conferência da assinatura da Microsoft).%n%nO Aurora Whisper vai ser instalado mesmo assim, mas só abre depois que o runtime estiver instalado. Instale o "Microsoft Visual C++ Redistributable x64" em https://aka.ms/vc14/vc_redist.x64.exe e abra o Aurora Whisper de novo.
+TrouxeOsDados=Seus dados do Aurora Whisper antigo vieram junto: %1 ditados e %2 notas.
+TrouxeComPendencia=Seus dados do Aurora Whisper antigo vieram junto: %1 ditados e %2 notas.%n%nSó a conexão com a nuvem ou o início com o Windows ainda não foi ajustado. Abra o Aurora Whisper e confira. Nada foi apagado.
+NaoTrouxeOsDados=Não foi possível trazer os dados do Whisper antigo; nada foi apagado.
 AgentNaoFechou=O Aurora Whisper está aberto e não fechou a tempo.%n%nFeche-o pelo ícone na bandeja do Windows (menu, Sair) e tente de novo.
 PerguntaFecharAgent=O Aurora Whisper está aberto. Para desinstalar, ele precisa ser fechado.%n%nFechar o Aurora Whisper agora e continuar?
 DiretorioInvalido=A pasta do programa não pode ser a pasta de dados (%1), nem estar dentro dela, nem conter ela.%n%nEscolha outra pasta, por exemplo a sugerida.
@@ -356,6 +375,50 @@ begin
 end;
 
 { ---------------------------------------------------------------------------
+  Trazer os dados do Agent portatil
+  --------------------------------------------------------------------------- }
+
+{ Roda o Agent instalado com o subcomando que traz os dados do portatil (se ha
+  um) e devolve o texto para mostrar no fim, ou '' se nao ha nada a dizer. O
+  Inno so chama e le: o codigo de saida diz o que houve, e o arquivo do
+  resultado, as contagens. Nunca interrompe a instalacao. }
+function TrazerOsDadosDoPortatil(): String;
+var
+  Codigo: Integer;
+  Arquivo, Ditados, Notas: String;
+  Linhas: TArrayOfString;
+begin
+  Result := '';
+  Arquivo := ExpandConstant('{tmp}\trazer-resultado.txt');
+  DeleteFile(Arquivo);
+  if not Exec(ExpandConstant('{app}\{#NomeDoExe}'),
+    '{#SubcomandoTrazer} "{#ArgumentoResultado}' + Arquivo + '"', '', SW_HIDE, ewWaitUntilTerminated, Codigo) then
+  begin
+    Log('Nao consegui rodar o Agent para trazer os dados do portatil (erro ' + IntToStr(DLLGetLastError()) + ').');
+    Result := CustomMessage('NaoTrouxeOsDados');
+    Exit;
+  end;
+  Log('Trazer os dados do portatil: codigo de saida ' + IntToStr(Codigo) + '.');
+  if (Codigo = {#SaidaTrazerTrouxe}) or (Codigo = {#SaidaTrazerPendencia}) then
+  begin
+    Ditados := '0';
+    Notas := '0';
+    if LoadStringsFromFile(Arquivo, Linhas) and (GetArrayLength(Linhas) >= 3) then
+    begin
+      Ditados := Trim(Linhas[1]);
+      Notas := Trim(Linhas[2]);
+    end;
+    if Codigo = {#SaidaTrazerTrouxe} then
+      Result := FmtMessage(CustomMessage('TrouxeOsDados'), [Ditados, Notas])
+    else
+      Result := FmtMessage(CustomMessage('TrouxeComPendencia'), [Ditados, Notas]);
+  end
+  else if Codigo = {#SaidaTrazerRecusou} then
+    Result := CustomMessage('NaoTrouxeOsDados');
+  DeleteFile(Arquivo);
+end;
+
+{ ---------------------------------------------------------------------------
   Eventos da instalacao
   --------------------------------------------------------------------------- }
 
@@ -416,6 +479,21 @@ begin
     VcPronto := InstalarVcRuntime();
     if not VcPronto then
       SuppressibleMsgBox(CustomMessage('VcFalhou'), mbError, MB_OK, IDOK);
+  end;
+end;
+
+{ Depois de copiar os arquivos e ANTES do "Abrir agora" ([Run] postinstall roda
+  ao clicar em Concluir). O Agent ja foi fechado em PrepareToInstall. No modo
+  silencioso nao mostra nada (so o log do Setup). }
+procedure CurStepChanged(CurStep: TSetupStep);
+var
+  Mensagem: String;
+begin
+  if CurStep = ssPostInstall then
+  begin
+    Mensagem := TrazerOsDadosDoPortatil();
+    if (Mensagem <> '') and (not WizardSilent) then
+      MsgBox(Mensagem, mbInformation, MB_OK);
   end;
 end;
 

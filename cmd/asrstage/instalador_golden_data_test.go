@@ -14,6 +14,10 @@ package main
 //     (sem /F), e nada é apagado nem copiado com ele aberto;
 //   - VcRuntimeOk, AssinadoPelaMicrosoft, InstalarVcRuntime: o redistribuível
 //     só roda, com permissão de administrador, se a assinatura for da Microsoft;
+//   - TrazerOsDadosDoPortatil, CurStepChanged: o Setup só roda o Agent instalado
+//     com o subcomando que traz os dados do portátil (a lógica e as garantias
+//     estão em Go), depois de copiar e antes do "Abrir agora", e só mostra a
+//     mensagem fora do modo silencioso;
 //   - PerguntarEApagarOsDados: pergunta antes, o padrão é Não, e no modo
 //     silencioso nunca apaga.
 
@@ -219,6 +223,58 @@ begin
 VcPronto := InstalarVcRuntime();
 if not VcPronto then
 SuppressibleMsgBox(CustomMessage('VcFalhou'), mbError, MB_OK, IDOK);
+end;
+end;
+`,
+
+	"TrazerOsDadosDoPortatil": `
+function TrazerOsDadosDoPortatil(): String;
+var
+Codigo: Integer;
+Arquivo, Ditados, Notas: String;
+Linhas: TArrayOfString;
+begin
+Result := '';
+Arquivo := ExpandConstant('{tmp}\trazer-resultado.txt');
+DeleteFile(Arquivo);
+if not Exec(ExpandConstant('{app}\{#NomeDoExe}'),
+'{#SubcomandoTrazer} "{#ArgumentoResultado}' + Arquivo + '"', '', SW_HIDE, ewWaitUntilTerminated, Codigo) then
+begin
+Log('Nao consegui rodar o Agent para trazer os dados do portatil (erro ' + IntToStr(DLLGetLastError()) + ').');
+Result := CustomMessage('NaoTrouxeOsDados');
+Exit;
+end;
+Log('Trazer os dados do portatil: codigo de saida ' + IntToStr(Codigo) + '.');
+if (Codigo = {#SaidaTrazerTrouxe}) or (Codigo = {#SaidaTrazerPendencia}) then
+begin
+Ditados := '0';
+Notas := '0';
+if LoadStringsFromFile(Arquivo, Linhas) and (GetArrayLength(Linhas) >= 3) then
+begin
+Ditados := Trim(Linhas[1]);
+Notas := Trim(Linhas[2]);
+end;
+if Codigo = {#SaidaTrazerTrouxe} then
+Result := FmtMessage(CustomMessage('TrouxeOsDados'), [Ditados, Notas])
+else
+Result := FmtMessage(CustomMessage('TrouxeComPendencia'), [Ditados, Notas]);
+end
+else if Codigo = {#SaidaTrazerRecusou} then
+Result := CustomMessage('NaoTrouxeOsDados');
+DeleteFile(Arquivo);
+end;
+`,
+
+	"CurStepChanged": `
+procedure CurStepChanged(CurStep: TSetupStep);
+var
+Mensagem: String;
+begin
+if CurStep = ssPostInstall then
+begin
+Mensagem := TrazerOsDadosDoPortatil();
+if (Mensagem <> '') and (not WizardSilent) then
+MsgBox(Mensagem, mbInformation, MB_OK);
 end;
 end;
 `,

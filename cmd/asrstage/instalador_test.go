@@ -814,3 +814,69 @@ func TestWorkflow_GHTokenSoNosPassosQueChamamOGh(t *testing.T) {
 		}
 	}
 }
+
+// O instalador traz os dados do Agent portátil rodando o próprio Agent
+// (ADR-018, decisão 11, mudada em 31-dez-2026). O .iss repete o nome do
+// subcomando, o argumento do resultado e os códigos de saída do cmd/agent
+// (trazer.go), que é um package main e não dá para importar: o teste lê o
+// código-fonte dele.
+func TestIss_TrazOsDadosDoPortatilComOSubcomandoDoAgent(t *testing.T) {
+	iss := lerTexto(t, caminhoDoIss)
+	def := definicoes(iss)
+	fonte := lerTexto(t, "../agent/trazer.go")
+
+	texto := func(nome string) string {
+		m := regexp.MustCompile(`(?m)^\s*` + nome + `\s*=\s*"([^"]*)"`).FindStringSubmatch(fonte)
+		if m == nil {
+			t.Fatalf("cmd/agent/trazer.go não tem a constante %s", nome)
+		}
+		return m[1]
+	}
+	numero := func(nome string) string {
+		m := regexp.MustCompile(`(?m)^\s*` + nome + `\s*=\s*(\d+)`).FindStringSubmatch(fonte)
+		if m == nil {
+			t.Fatalf("cmd/agent/trazer.go não tem a constante %s", nome)
+		}
+		return m[1]
+	}
+	for nome, quer := range map[string]string{
+		"SubcomandoTrazer":     texto("flagTrazerDados"),
+		"ArgumentoResultado":   texto("prefixoResultado"),
+		"SaidaTrazerTrouxe":    numero("saidaTrazerTrouxe"),
+		"SaidaTrazerRecusou":   numero("saidaTrazerRecusou"),
+		"SaidaTrazerPendencia": numero("saidaTrazerPendencia"),
+	} {
+		if def[nome] != quer {
+			t.Errorf("#define %s é %q no .iss, e o Go diz %q", nome, def[nome], quer)
+		}
+	}
+
+	// Roda em ssPostInstall (depois de copiar, antes do "Abrir agora"), pelo
+	// executável instalado, e não mostra nada no modo silencioso.
+	if !strings.Contains(iss, "CurStep = ssPostInstall") || !strings.Contains(iss, "TrazerOsDadosDoPortatil()") {
+		t.Error("o .iss não traz os dados em CurStepChanged(ssPostInstall)")
+	}
+	if !strings.Contains(iss, `Exec(ExpandConstant('{app}\{#NomeDoExe}')`) {
+		t.Error("o .iss não roda o Agent instalado para trazer os dados")
+	}
+	if !strings.Contains(iss, "(not WizardSilent)") {
+		t.Error("a mensagem de dados trazidos aparece no modo silencioso")
+	}
+	// Quem lê o resultado não deixa o log levar caminho: o Setup só registra o código.
+	if strings.Contains(iss, "Log('Trazer os dados do portatil: ' + Arquivo") {
+		t.Error("o log do Setup leva o caminho do resultado")
+	}
+	// A mensagem do Mauro, em português simples.
+	for _, quer := range []string{
+		"Seus dados do Aurora Whisper antigo vieram junto: %1 ditados e %2 notas.",
+		"Não foi possível trazer os dados do Whisper antigo; nada foi apagado.",
+	} {
+		if !strings.Contains(iss, quer) {
+			t.Errorf("o .iss não tem a mensagem %q", quer)
+		}
+	}
+	// O Setup continua sem escrever no registro: quem reaponta o Run é o Agent.
+	if strings.Contains(iss, "RegWriteStringValue") {
+		t.Error("o .iss escreve no registro")
+	}
+}
