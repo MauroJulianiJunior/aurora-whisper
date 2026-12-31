@@ -880,3 +880,55 @@ func TestIss_TrazOsDadosDoPortatilComOSubcomandoDoAgent(t *testing.T) {
 		t.Error("o .iss escreve no registro")
 	}
 }
+
+// O workflow que roda o Setup de verdade no Windows do CI (prova da cópia do
+// portátil) não pode criar release nem escrever no repositório, e monta o Setup
+// com os mesmos passos e os mesmos hashes fixos do release.yml.
+func TestWorkflowE2E_SoLeEMontaOSetupComoOReleaseFaz(t *testing.T) {
+	const caminho = "../../.github/workflows/instalador-e2e.yml"
+	e2e := lerTexto(t, caminho)
+	rel := lerTexto(t, caminhoDoWorkflow)
+
+	// Dispara só nas branches instalador/** e à mão.
+	for _, quer := range []string{"on:\n  push:\n    branches:\n      - 'instalador/**'\n  workflow_dispatch:", "permissions:\n  contents: read\n"} {
+		if !strings.Contains(e2e, quer) {
+			t.Errorf("o workflow e2e não tem:\n%s", quer)
+		}
+	}
+	// Nada de escrita nem de release.
+	for _, proibido := range []string{"contents: write", "gh release create", "gh release upload", "gh release edit", "git push", "--draft", "tags:"} {
+		if strings.Contains(e2e, proibido) {
+			t.Errorf("o workflow e2e tem %q", proibido)
+		}
+	}
+	// Toda ação vai fixada por SHA de 40 caracteres.
+	usos := regexp.MustCompile(`(?m)^\s*(?:-\s*)?uses:\s*(\S+)`).FindAllStringSubmatch(e2e, -1)
+	if len(usos) == 0 {
+		t.Fatal("o workflow e2e não usa nenhuma ação (esperava checkout, setup-go...)")
+	}
+	for _, u := range usos {
+		if !regexp.MustCompile(`@[0-9a-f]{40}$`).MatchString(u[1]) {
+			t.Errorf("a ação %s não está fixada por SHA", u[1])
+		}
+	}
+	// Os hashes e o release do modelo, iguais aos do release.yml.
+	for _, nome := range []string{"WHISPER_ZIP_URL", "WHISPER_ZIP_SHA256", "MODELO_RELEASE", "MODELO_ARQUIVO", "MODELO_BYTES", "MODELO_SHA256"} {
+		re := regexp.MustCompile(`(?m)^\s*` + nome + `:\s*(\S+)`)
+		a, b := re.FindStringSubmatch(rel), re.FindStringSubmatch(e2e)
+		if a == nil || b == nil || a[1] != b[1] {
+			t.Errorf("%s difere entre release.yml e instalador-e2e.yml (%v / %v)", nome, a, b)
+		}
+	}
+	// Os mesmos passos de montagem.
+	for _, quer := range []string{".\\scripts\\montar-instalador.ps1 -Versao $env:VERSAO -ExigirIscc", "go build -tags instaladore2e", "-Cenario A", "-Cenario B", "-Cenario C", "-Cenario D"} {
+		if !strings.Contains(e2e, quer) {
+			t.Errorf("o workflow e2e não tem %q", quer)
+		}
+	}
+	// O script dos cenários: ASCII (o PowerShell 5 lê sem BOM como ANSI).
+	for i, b := range lerBruto(t, "../../scripts/e2e-instalador.ps1") {
+		if b > 0x7f {
+			t.Fatalf("scripts/e2e-instalador.ps1 tem um byte não ASCII na posição %d", i)
+		}
+	}
+}

@@ -661,6 +661,53 @@ O que **fica** de propósito, e não é defeito: os `Setup Log` e os logs do des
 
 ---
 
+### I15 — Trazer os dados do Agent portátil (desde a 0.1.5; ADR-018, decisão 11)
+
+Prova que o Setup traz sozinho os dados de quem usava o `bin\` (o modo portátil), em vez de deixar
+o Agent instalado abrir vazio. O workflow `instalador-e2e.yml` já prova isto no Windows do CI com
+dados semeados; este item confere com um `bin\` de verdade. **Faça na conta de teste, com uma
+CÓPIA do seu `bin\`** (o Setup não toca no `bin\`, mas a cópia custa nada).
+
+**Prepare** (o Agent instalado fechado, o do `bin\` também):
+
+```powershell
+Copy-Item -Recurse C:\Desenvolvimento\aurora-whisper\bin C:\Users\Public\Documents\bin-copia
+```
+
+```powershell
+reg add "HKCU\Software\Microsoft\Windows\CurrentVersion\Run" /v AuroraWhisper /t REG_SZ /d "\"C:\Users\Public\Documents\bin-copia\aurora-whisper-agent.exe\"" /f
+```
+
+Apague a pasta de dados da conta de teste (`%LOCALAPPDATA%\AuroraWhisper`) **ou**, para repetir o
+incidente da 0.1.4, deixe nela a base vazia que um Agent instalado criou. Depois instale o Setup
+(interativo), e **antes de abrir o Agent**, olhe a mensagem do fim.
+
+**Deve aparecer:** uma caixa dizendo "Seus dados do Aurora Whisper antigo vieram junto: N ditados e
+M notas." (os números do seu histórico, sem a lixeira). Marque "Abrir o Aurora Whisper agora".
+
+**Confira, só lendo:**
+
+- o painel mostra o histórico, as notas, o dicionário e as imagens de sempre, e o ícone da bandeja
+  diz que está conectado à nuvem, se o `bin\` estava;
+- em `%LOCALAPPDATA%\AuroraWhisper` há `portatil-trazido.json` (sem caminho, com o hash do banco) e,
+  se a pasta tinha uma base antes, `historico.db.antes-da-copia-AAAAMMDD-HHMMSS.db`,
+  `dicionario.json.antes-da-copia-...json` e `notas-imagens.antes-da-copia-...`;
+- `reg query "HKCU\Software\Microsoft\Windows\CurrentVersion\Run" /v AuroraWhisper` mostra o
+  caminho do **programa instalado**, e não o da cópia;
+- o `agent.log` tem linhas `trazer:` e **nenhum caminho completo nem token**;
+- a cópia `bin-copia\` está igual (hash de `historico.db` antes e depois:
+  `Get-FileHash C:\Users\Public\Documents\bin-copia\historico.db`).
+
+**Rode o Setup uma segunda vez** (interativo). **Não** deve aparecer caixa nenhuma, e o que o Agent
+instalado gravou entre as duas vezes **continua lá** (a marca `portatil-trazido.json` impede nova
+cópia).
+
+**Se não aparecer, anote:** a mensagem que veio (ou a falta dela), o código de saída no `Setup Log`
+(`Trazer os dados do portatil: codigo de saida N.`; 0 nada, 10 trouxe, 11 recusou, 12 trouxe com
+pendência) e as linhas `trazer:` do `agent.log`. Para limpar: apague `C:\Users\Public\Documents\bin-copia`.
+
+---
+
 ## Devolver a máquina ao estado de antes
 
 Tudo aconteceu na conta de teste, então a sua não mudou. Para desfazer o resto:
@@ -739,7 +786,9 @@ limpeza já estava feita.
 - **A atualização de uma versão para outra.** O I10 instala a **mesma** versão por cima, que é o que
   o `.iss` faz de especial (fechar o Agent, trocar o `painel`). Atualizar de uma versão menor para
   uma maior, com o `AppId` igual, precisa de dois Setups e não está aqui.
-- **A instalação silenciosa** (`/VERYSILENT`), que o futuro "Procurar atualização" vai usar.
+- **A instalação silenciosa** (`/VERYSILENT`) na sua máquina, que o futuro "Procurar atualização"
+  vai usar. O workflow `instalador-e2e.yml` a roda no Windows do CI (cenários A a D da cópia do
+  portátil), com pastas e credenciais de teste.
 - **O logon com o Agent instalado.** O B9 do roteiro da bandeja o confere com o `bin\`; instalado,
   o caminho do `Run` é outro, e este roteiro só confere o valor, não o logon.
 - **Uma pasta de instalação escolhida** (`/DIR=`), nem a recusa dela quando é a pasta de dados

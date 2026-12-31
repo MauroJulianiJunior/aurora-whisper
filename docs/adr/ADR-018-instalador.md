@@ -3,6 +3,8 @@
 Status: Accepted (as quatro decisões e o resto do plano, Mauro, 30-set-2026, sobre o plano da
 etapa 4).
 A redação desta ADR ainda não passou pela revisão dele.
+Decisão posterior do Mauro, 31-dez-2026: **o instalador traz os dados do Agent portátil** (decisão 11 mudada; seção
+"Migração dos dados do `bin\`" reescrita e nota de 31-dez-2026).
 Decisão posterior do Mauro, 30-set-2026: **o Agent cria um `dicionario.json` vazio na pasta de dados**
 quando não há nenhum (opção (a) da seção "O dicionário que não existe"); a pendência virou decisão,
 e a seção "Decisões tomadas na implementação (F3 a F5)" diz como ficou.
@@ -81,8 +83,11 @@ As quatro primeiras são as respostas do Mauro; as demais são o resto do plano,
 9. **O runtime do Visual C++ é baixado da Microsoft se faltar**, só então, e com a permissão que o
    Windows pedir. Não embutimos as DLLs.
 10. **Um release rascunho no GitHub Actions, disparado por tag.** Publicar é sempre com o Mauro.
-11. **Migrar os dados do `bin\` é manual e copia antes** (seção própria abaixo); nenhum código de
-    migração.
+11. **O instalador traz os dados do Agent portátil (o `bin\`) para o instalado.** *Mudada pelo Mauro
+    em 31-dez-2026; antes: "migrar é manual e copia antes, nenhum código de migração".* O Setup roda
+    o Agent instalado com `--trazer-dados-do-portatil`, depois de instalar e antes do "Abrir agora",
+    também no modo silencioso (seção "Migração dos dados do `bin\`", abaixo). O motivo é o
+    incidente da 0.1.4, contado na nota de 31-dez-2026.
 12. **O Agent cria um `dicionario.json` vazio na pasta de dados, na subida, só se não houver nada
     ali** (Mauro, 30-set-2026; seção "O dicionário que não existe"). Assim o aprender do painel
     funciona no primeiro dia de um Agent instalado, que não vem com dicionário.
@@ -242,28 +247,87 @@ da pasta que o Setup troca. Quem cria é quem monta (o `asrstage`) ou a pessoa.
 marcador `portatil` nem um `historico.db`, e o `asrstage` só cria o marcador na montagem de
 desenvolvimento (não na do pacote). Um teste de pacote confere os dois.
 
-## Migração dos dados do `bin\` (manual e segura, copiando antes)
+## Migração dos dados do `bin\` (o instalador traz, desde a 0.1.5)
 
-Sem código novo; nada é movido nem apagado. O dono fixo e as preferências estão **dentro** do
-`historico.db`, então basta copiar o arquivo: não se reimporta nem se recria nada. As chaves de API
-ficam no Gerenciador de Credenciais e não dependem de pasta.
+*Reescrita em 31-dez-2026, por decisão do Mauro (decisão 11 mudada). O texto anterior mandava
+copiar `historico.db` e `dicionario.json` à mão antes de abrir o Agent instalado; quem não o leu
+(ou não lembrou) viu um Agent vazio, com outro dono fixo, e achou que tinha perdido tudo.*
 
-1. Na bandeja do `bin\`, desligar "Iniciar com o Windows", se estiver ligado. Fechar o Agent pelo
-   menu, em **Sair**.
-2. **Antes** de abrir o Agent instalado pela primeira vez, copiar `bin\historico.db` e
-   `bin\dicionario.json` para `%LOCALAPPDATA%\AuroraWhisper\`. O roteiro da F6 terá o comando
-   pronto, e ele **para** se o destino já tiver um banco. (O banco usa o journal padrão, sem
-   `-wal`, então com o Agent parado é uma cópia simples.)
-3. Instalar, abrir e conferir no painel que o histórico apareceu. Depois religar "Iniciar com o
-   Windows" pela bandeja do Agent instalado.
-4. O `bin\` fica **intacto** e vira o ambiente de desenvolvimento, com banco próprio (as migrations
-   só vão para a frente: não rodar o Agent antigo sobre o banco já aberto pelo novo). Os dois
-   Agents não rodam juntos: disputam o mesmo mutex (`Local\AuroraWhisperAgent`).
+**Quem faz.** O Setup, em `CurStepChanged(ssPostInstall)` (já instalado, antes do "Abrir agora" e
+também no modo silencioso), roda `aurora-whisper-agent.exe --trazer-dados-do-portatil
+--resultado=<arquivo>`. O subcomando não abre bandeja, hook, microfone nem servidor de voz: resolve
+as pastas, **segura o mutex do Agent** enquanto trabalha (nenhum Agent abre no meio; se há um
+aberto, recusa sem mexer em nada, e o Setup já fechou os Agents em `PrepareToInstall`) e chama
+`trazer.Executar` (`internal/agent/trazer`). O Inno só chama e lê o código de saída: `0` nada a
+fazer (ou já feito), `10` trouxe, `11` recusou ou falhou (nada apagado), `12` trouxe, mas a nuvem ou
+o início com o Windows ficou por ajustar. O arquivo do resultado leva só as duas contagens.
 
-O autostart: o valor `Run\AuroraWhisper` guarda o caminho absoluto do executável no momento do
-clique (`autostart_windows.go`). Se o executável mudar de lugar, a bandeja mostra "desligado" e o
-Windows tenta o caminho antigo no logon. Por isso o passo 1 (desligar no antigo) e o passo 3
-(religar no instalado). O instalador **não** cria nem reaponta o valor (decisão 3).
+**Como acha o portátil. Só estes dois sinais valem:**
+
+- **(a) sinal forte:** o valor `HKCU\...\Run\AuroraWhisper` aponta para um executável **fora** da
+  pasta instalada, e a pasta dele tem um `historico.db` (com o marcador `portatil` ou no modo
+  legado, como a seção "Modo portátil" define).
+- **(b) recuperação:** não há (a), a base instalada está **sem uso** e existe
+  `C:\Desenvolvimento\aurora-whisper\bin\historico.db`, o caminho padrão do projeto, com ao menos
+  um ditado ou nota. "Sem uso" é **não ter nenhum ditado nem nota criado NESTE aparelho**:
+  ditado com `device_id` nulo e origem que não nasceu na nuvem (`web`, `android`: a mesma regra
+  `nasceuAquiSQL` do envio inicial), e nota sem `server_version` (a nuvem nunca a confirmou). O que
+  desceu de outro aparelho pelo sync **não conta** (em 31-dez-2026 o Agent instalado 0.1.4 foi
+  conectado à nuvem e já tinha ditados que desceram). Limite conhecido: a nota não tem coluna de
+  origem, então uma nota criada aqui que já subiu é indistinguível de uma que desceu; a base é vista
+  como "sem uso" e a troca segue protegida pela cópia com data.
+
+Sem nenhum dos dois, não faz nada e sai com sucesso. Um portátil sem nenhum ditado nem nota também
+não é trazido (não há o que trazer, e trocar a base por uma vazia só confundiria).
+
+**O que é trazido.** Tudo o que o Agent guarda em `Dados()` e é de quem usa: o `historico.db` (com as
+preferências, o dono fixo e as chaves da nuvem), o `dicionario.json`, a pasta `notas-imagens\` e as
+cópias de segurança `historico.db.antes-*.db` (a do envio à nuvem precisa estar ao lado do banco).
+**Não** entram os logs (`agent.log`, `whisper-server.log`), o marcador `portatil` nem temporários de
+gravação.
+
+**Como.**
+
+1. O banco é **copiado como arquivo** para uma pasta de preparo dentro da pasta de dados (com o
+   `-wal` ou `-journal`, se houver), e só a cópia é aberta pelo SQLite: o `bin\` nunca é aberto nem
+   alterado (o teste confere por hash antes e depois). Da cópia sai um `VACUUM INTO`, um arquivo
+   completo e sem `-wal`, conferido com `PRAGMA integrity_check` (na cópia e no resultado). Banco
+   que não passa: recusa, sem mexer em nada.
+2. **Nada é apagado.** O que existe em `%LOCALAPPDATA%\AuroraWhisper` e vai ser substituído é
+   **renomeado**, antes da troca: `historico.db.antes-da-copia-AAAAMMDD-HHMMSS.db` (e o `-journal`,
+   `-wal` e `-shm` que houver, que um journal esquecido desfaria sobre o banco novo),
+   `dicionario.json.antes-da-copia-AAAAMMDD-HHMMSS.json` e
+   `notas-imagens.antes-da-copia-AAAAMMDD-HHMMSS`. Depois, o novo entra por `rename`. Se um rename
+   falha, os anteriores são desfeitos. O Agent nunca apaga essas cópias sozinho (o botão "Apagar as
+   cópias" só conhece as três marcas antigas); quem decide é a pessoa.
+3. **Idempotente.** Grava `portatil-trazido.json` na pasta de dados: o sinal, o nome da pasta de
+   origem (sem caminho), a hora, o SHA-256 do banco copiado, as contagens e o estado da nuvem e do
+   início. Com ele, rodar o Setup de novo **não copia nada nem sobrescreve** o que o Agent instalado
+   gravou depois; só termina um passo marcado como pendente.
+4. **Nuvem.** `AuroraWhisper/nuvem-portatil` passa para `AuroraWhisper/nuvem`: grava o novo, **lê de
+   volta**, e só então apaga o portátil (se a conferência falha, o `nuvem` anterior volta e o
+   portátil fica). O banco trazido é o dono daquele aparelho na nuvem, e dois Agents com o mesmo
+   token e filas diferentes são o caso proibido da ADR-019 (D7). Um `nuvem` que já existia (o
+   instalado conectado de novo) é substituído, e o log diz isso sem mostrar o token. Sem
+   `nuvem-portatil`, o `nuvem` não é tocado. As chaves do Polish (`AuroraWhisper/<provedor>`) são as
+   mesmas nos dois modos e não são tocadas.
+5. **Início com o Windows.** Só no sinal (a): o valor Run, se apontava para o portátil, passa a
+   apontar para o executável instalado. **Só o valor Run muda**: o `StartupApproved` fica como estava
+   (se o Windows tinha desligado o item, continua desligado), como o pacote `autostart` faz ao
+   consultar o estado. Sem valor Run, nada muda. A decisão 3 vale: o Setup não **liga** o início com
+   o Windows; só reaponta o que a pessoa já tinha.
+6. **O que a pessoa vê.** No modo interativo, uma mensagem no fim: "Seus dados do Aurora Whisper
+   antigo vieram junto: N ditados e M notas." (ou a variante "só a conexão com a nuvem ou o início
+   com o Windows ainda não foi ajustado"), ou "Não foi possível trazer os dados do Whisper antigo;
+   nada foi apagado." O silencioso não mostra nada. O log (`agent.log`) leva só contagens e rótulos:
+   nunca caminho completo, conteúdo nem token.
+
+**O `bin\` fica intacto** e continua o ambiente de desenvolvimento. Depois da cópia, o banco do
+`bin\` e o do instalado são irmãos com o mesmo dono: as migrations só vão para a frente (não rodar
+um Agent antigo sobre um banco já aberto por um novo), e os dois Agents não rodam juntos (disputam o
+mutex `Local\AuroraWhisperAgent`). Se a pessoa seguir usando o `bin\` conectado à nuvem de teste, o
+token dele volta a ser `nuvem-portatil`, e o Setup seguinte **não** o move (a marca diz que a cópia
+já foi feita).
 
 ## Ferramenta, build e pacote
 
@@ -405,8 +469,9 @@ do whisper.cpp; o banco e os logs; o marcador `portatil`.
 - **Dados no `%APPDATA%` (Roaming).** O Agent é local-first, de uma máquina e uma conta; um
   dicionário em Roaming divergiria da nuvem da etapa 5.
 - **Migrar os dados por código** (um passo do instalador, ou "importar dados do bin antigo" no
-  Agent). Seria mais superfície para um problema de uma pessoa e uma vez; a cópia manual, com o
-  comando pronto que para se o destino já tem banco, resolve.
+  Agent). Foi descartado em 30-set-2026 ("um problema de uma pessoa e uma vez; a cópia manual
+  resolve") e **reaberto em 31-dez-2026**: a pessoa era o dono e o problema aconteceu (decisão 11,
+  mudada). Ver a seção "Migração dos dados do `bin\`".
 - **Só o marcador, sem a regra do `historico.db`.** É o que o plano dizia; descartado na F1 pelo
   motivo da seção "Modo portátil".
 
@@ -1186,6 +1251,34 @@ instalado** antes de publicar: o instalador é o mesmo da 0.1.2 (nada mudou em `
 `scripts/montar-instalador.ps1` nem em `.github/workflows/release.yml` desde a `v0.1.2`), as novidades
 foram testadas no Agent do `bin\`, e a decisão foi do Mauro ("Se os testadores reportarem erro é pra
 isso que eles servem"). Quem tem a 0.1.2 instala por cima, e o histórico e as configurações ficam.
+
+## Nota de 31-dez-2026: a 0.1.4 "perdeu" os dados, e a 0.1.5 os traz
+
+O Mauro usava o Agent em modo portátil (o `bin\` de desenvolvimento, com todos os dados ao lado do
+`.exe`) e instalou o Setup 0.1.4 por cima. O Agent instalado abriu uma base **nova e vazia** em
+`%LOCALAPPDATA%\AuroraWhisper` (outro dono fixo), e ele viu o histórico "sumir". Os dados continuavam
+intactos no `bin\`. A migração "manual" da decisão 11 original dependia de alguém lembrar de
+copiar os arquivos antes de abrir o Agent instalado, e ninguém lembrou.
+
+**Decisão do Mauro (31-dez-2026): o próprio instalador traz os dados.** A decisão 11 mudou e a seção
+"Migração dos dados do `bin\`" foi reescrita. Entregue na 0.1.5 (ainda não publicada):
+`internal/agent/trazer`, o subcomando `--trazer-dados-do-portatil` (`cmd/agent/trazer.go`), o
+`CurStepChanged(ssPostInstall)` do `.iss` e o workflow `instalador-e2e.yml`.
+
+Fato novo no mesmo dia: às 00:08 (horário de São Paulo) o Mauro conectou o Agent instalado 0.1.4 à
+nuvem, e ele virou um aparelho novo. Por isso o sinal (b) não pode pedir "base instalada vazia": pede
+"nenhum ditado nem nota criado neste aparelho", e os que vieram de outro aparelho pelo sync não contam.
+O `nuvem` do instalado, se existir, é substituído pelo `nuvem-portatil`, com a base antiga guardada.
+
+**Como foi verificado.** Testes Go (`internal/agent/trazer`, `cmd/agent/trazer_test.go`,
+`cmd/asrstage/instalador_test.go`) com dublês do registro, do cofre e da instância única e bancos
+SQLite de verdade, migrados pelo `storage.Migrator`: os dois sinais e os casos em que não copia, a
+base instalada só com o que desceu da nuvem, idempotência, backup antes da troca e desfazer a troca
+que falha, banco corrompido na origem, Agent aberto, token só depois de conferido, Run reapontado
+sem mexer no StartupApproved, e o `bin\` idêntico por hash. A prova no Windows de verdade é o
+workflow `instalador-e2e.yml` (cenários A a D, `scripts/e2e-instalador.ps1`), que monta o Setup como o
+`release.yml`, roda o Setup em silêncio contra pastas e credenciais de teste e **não cria release**.
+Depois da publicação, o Mauro refaz o roteiro (`docs/teste-manual-instalador.md`, I15).
 
 ## Revisão
 
